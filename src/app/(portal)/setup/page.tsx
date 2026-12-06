@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { Fragment, Suspense, type ReactNode } from "react";
 import { RefreshCw, Unplug } from "lucide-react";
@@ -7,6 +8,7 @@ import { CLUB } from "@/config/club";
 import { requireUser } from "@/lib/auth";
 import { getStatus, type ConnectionStatus } from "@/lib/drive";
 import { can } from "@/lib/roles";
+import { readSetupNote, SETUP_NOTE_COOKIE } from "@/lib/setup-note";
 import { formatNumber, timeAgo } from "@/lib/format";
 import { BUTTON_STYLES, Card, DocMark, PageHeader, Section, cardClass } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
@@ -73,7 +75,8 @@ async function Setup({ searchParams }: { searchParams: PageProps<"/setup">["sear
   const sp = await searchParams;
   const status = await getStatus();
   const now = status.checkedAt;
-  const flash = flashMessage(sp, status);
+  const note = readSetupNote((await cookies()).get(SETUP_NOTE_COOKIE)?.value);
+  const flash = flashMessage(sp, status, note);
 
   return (
     <div className="space-y-10">
@@ -202,9 +205,18 @@ async function Setup({ searchParams }: { searchParams: PageProps<"/setup">["sear
   );
 }
 
-function flashMessage(sp: Record<string, string | string[] | undefined>, status: ConnectionStatus) {
+/**
+ * The message after an action. Only the portal's own words are shown: a known
+ * key from the link, or (for `?error=detail`) the reason this server put in
+ * the setup-note cookie. Text in the link itself is never shown.
+ */
+function flashMessage(sp: Record<string, string | string[] | undefined>, status: ConnectionStatus, note: string | null) {
   const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : undefined);
-  if (one("error")) return { ok: false, text: ERRORS[one("error")!] ?? one("error")! };
+  const error = one("error");
+  if (error) {
+    const text = error === "detail" ? note : Object.hasOwn(ERRORS, error) ? ERRORS[error] : null;
+    return { ok: false, text: text ?? "Something went wrong. Try again." };
+  }
   if (one("connected")) {
     return {
       ok: true,

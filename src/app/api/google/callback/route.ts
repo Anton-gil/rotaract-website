@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { completeAuth, getFolderId, scanDrive } from "@/lib/drive";
 import { logActivity } from "@/lib/people";
 import { can } from "@/lib/roles";
+import { setupNoteCookie } from "@/lib/setup-note";
 
 /** Google sends the user back here after the consent screen (connecting Drive, not signing in). */
 export async function GET(request: NextRequest) {
@@ -12,9 +13,11 @@ export async function GET(request: NextRequest) {
   if (!can(user.role, "setup")) return NextResponse.redirect(new URL("/setup", request.url));
   const params = request.nextUrl.searchParams;
   const [state, verifier] = (request.cookies.get("rac_oauth")?.value ?? "").split(".");
-  const done = (query: string) => {
+  // `note` is the reason shown on Setup; it goes in a cookie, never in the link.
+  const done = (query: string, note?: string) => {
     const response = NextResponse.redirect(new URL(`/setup?${query}`, request.url));
     response.cookies.delete({ name: "rac_oauth", path: "/api/google" });
+    if (note) response.cookies.set(setupNoteCookie(note));
     return response;
   };
 
@@ -26,7 +29,7 @@ export async function GET(request: NextRequest) {
     await completeAuth(code, verifier);
     await logActivity(user.id, "setup.connect", null);
   } catch (e) {
-    return done(`error=${encodeURIComponent((e as Error).message.slice(0, 200))}`);
+    return done("error=detail", (e as Error).message);
   }
 
   // First sync straight away when the folder is already known; Setup has a button otherwise.
@@ -34,7 +37,7 @@ export async function GET(request: NextRequest) {
     try {
       await scanDrive();
     } catch (e) {
-      return done(`error=${encodeURIComponent(`Connected, but the first sync failed: ${(e as Error).message}`.slice(0, 200))}`);
+      return done("error=detail", `Connected, but the first sync failed: ${(e as Error).message}`);
     }
   }
   return done("connected=1");

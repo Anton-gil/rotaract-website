@@ -1,9 +1,11 @@
 "use server";
 
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { requirePermission } from "@/lib/auth";
 import { disconnect, extractFolderId, saveFolderId, scanDrive } from "@/lib/drive";
 import { logActivity } from "@/lib/people";
+import { setupNoteCookie } from "@/lib/setup-note";
 
 // Setup actions: President and System admin only. requirePermission throws for anyone else.
 
@@ -26,7 +28,9 @@ export async function syncAction() {
     await logActivity(user.id, "setup.sync", `${result.count} items`);
     query = `synced=${result.count}`;
   } catch (e) {
-    query = `error=${encodeURIComponent(message(e))}`;
+    // The reason goes in a short-lived cookie, never in the link.
+    (await cookies()).set(setupNoteCookie(message(e)));
+    query = "error=detail";
   }
   redirect(`/setup?${query}`);
 }
