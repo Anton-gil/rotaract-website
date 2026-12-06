@@ -1,0 +1,104 @@
+@import "tailwindcss";
+
+/*
+ * RAC LICET colours, sampled from the club emblem: maroon ring, gold rim and
+ * lettering, navy field, and the flame. The look is a dark, sporty club app:
+ * near-black maroon, gold as the one bright accent, big condensed numerals,
+ * round controls. See docs/DESIGN.md.
+ */
+@theme {
+  /* brand */
+  --color-maroon-950: #24020a;
+  --color-maroon-900: #3a0408;
+  --color-maroon-800: #56070c;
+  --color-maroon-700: #6d0f14;
+  --color-maroon-600: #8b1b20;
+
+  --color-gold-100: #f8efd5;
+  --color-gold-200: #f0dfae;
+  --color-gold-300: #e7cf89;
+  --color-gold-400: #e1b14b;
+  --color-gold-500: #c9952f;
+
+  --color-navy-950: #000233;
+  --color-navy-900: #01054e;
+  --color-navy-800: #0c1572;
+  --color-navy-300: #a5acf2;
+
+  --color-flame-300: #ffb066;
+  --color-flame-400: #ff9a3c;
+  --color-flame-500: #ff8806;
+  --color-flame-600: #f64404;
+
+  /* surfaces, dark to light */
+  --color-bg: #0e0506;
+  --color-surface: #1a0b0d;
+  --color-surface-2: #261215;
+  --color-surface-3: #331a1d;
+  --color-edge: #2e1a1d;
+  --color-edge-strong: #47292c;
+
+  /* text */
+  --color-fg: #f7efe6;
+  --color-fg-muted: #c2b0a5;
+  --color-fg-faint: #8a766d;
+  --color-on-gold: #1a0b0d;
+
+  --radius-card: 1.75rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-barlow), "Arial Narrow", ui-sans-serif, sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+    color-scheme: dark;
+    background-color: var(--color-bg);
+  }
+
+  body {
+    color: var(--color-fg);
+    /* the maroon glow at the top of the screen, like stage light */
+    background:
+      radial-gradient(110% 520px at 50% -140px, rgb(139 27 32 / 0.55), transparent 70%),
+      var(--color-bg);
+    background-repeat: no-repeat;
+  }
+
+  ::selection {
+    background: var(--color-gold-400);
+    color: var(--color-on-gold);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-gold-300);
+    outline-offset: 2px;
+  }
+
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Horizontal scroll rows (avatars, months) without a visible scrollbar. */
+@utility scroll-row {
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+}

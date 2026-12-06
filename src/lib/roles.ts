@@ -1,0 +1,53 @@
+/**
+ * Who can do what. Safe to import from client components: no server code here.
+ *
+ * A role is an access level. A position ("Director – Club Service") is a
+ * free-text title the President sets separately; it does not change access.
+ */
+
+export const ROLES = {
+  admin: { label: "System admin", note: "Everything, including people and setup" },
+  president: { label: "President", note: "Everything, including people and setup" },
+  secretary: { label: "Secretary", note: "Sees everything and uploads documents" },
+  treasurer: { label: "Treasurer", note: "Uploads documents and bills, decides when an event has no bills" },
+  director: { label: "Director", note: "Sees everything and uploads documents" },
+  ob: { label: "Office bearer", note: "Sees everything and uploads documents" },
+  faculty: { label: "Faculty coordinator", note: "Sees everything and uploads documents" },
+} as const;
+
+export type Role = keyof typeof ROLES;
+
+export const ROLE_KEYS = Object.keys(ROLES) as Role[];
+
+export function isRole(value: unknown): value is Role {
+  return typeof value === "string" && value in ROLES;
+}
+
+export type Permission =
+  /** add and remove people, change roles, reset passwords */
+  | "people"
+  /** connect Google Drive, choose the folder, sync */
+  | "setup"
+  /** switch "No bills for this event" on or off, and upload bills */
+  | "bills"
+  /** upload reports, posters, attendance, feedback and photos */
+  | "upload";
+
+const ALL: Permission[] = ["people", "setup", "bills", "upload"];
+
+const PERMISSIONS: Record<Role, readonly Permission[]> = {
+  admin: ALL,
+  president: ALL,
+  treasurer: ["bills", "upload"],
+  secretary: ["upload"],
+  director: ["upload"],
+  ob: ["upload"],
+  faculty: ["upload"],
+};
+
+export function can(role: Role, permission: Permission): boolean {
+  return PERMISSIONS[role].includes(permission);
+}
+
+/** Roles that can manage people; at least one active person must keep one of these. */
+export const MANAGER_ROLES: readonly Role[] = ROLE_KEYS.filter((r) => can(r, "people"));
