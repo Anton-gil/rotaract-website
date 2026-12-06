@@ -34,8 +34,9 @@ Open **Google Auth Platform** (left menu; older consoles call it *OAuth consent 
 >   That's expected for your own test app: choose **Continue**.
 > - In *Testing*, Google expires the connection after **7 days**. When that
 >   happens the portal says so; just press **Connect Google Drive** again.
-> - On the college server (Iteration 2) the club's Workspace account can use an
->   **Internal** app instead, which has neither limit.
+> - To end the 7-day limit, choose **Internal** under Audience if it's offered
+>   (when the Cloud project belongs to licet.ac.in), or press **Publish app**.
+>   Then connect the Drive once more. [DEPLOY.md](DEPLOY.md) step 6 has the details.
 
 ## 3. Create the OAuth client
 
@@ -54,7 +55,10 @@ GOOGLE_CLIENT_ID=…apps.googleusercontent.com
 GOOGLE_CLIENT_SECRET=…
 GOOGLE_REDIRECT_URI=http://localhost:3000/api/google/callback
 TOKEN_SECRET=…
+ADMIN_EMAILS=…@licet.ac.in
 ```
+
+`ADMIN_EMAILS` is the maintainer's address: it is always a System admin.
 
 Make `TOKEN_SECRET` with:
 
@@ -80,11 +84,12 @@ access. Until then, event pages say uploads aren't open yet.
 
 ## 6. Let members sign in with Google
 
-Members can sign in with their @licet.ac.in Google account as well as with
-their e-mail and password. Both ways lead to the same portal account. Sign-in
-uses the same OAuth client as the Drive connection, but it asks Google only
-for the member's name and e-mail address (`openid email profile`) and keeps
-no Google token.
+Everyone's first sign-in is with their @licet.ac.in Google account: that is
+how the portal knows the address is theirs. Straight after, they choose a
+password, and from then on either way leads to the same portal account.
+Sign-in uses the same OAuth client as the Drive connection, but it asks
+Google only for the member's name and e-mail address (`openid email profile`)
+and keeps no Google token.
 
 1. **Google Auth Platform → Clients** → open `RAC LICET local` → **Authorised redirect URIs** → **Add URI** →
    `http://localhost:3000/api/auth/google/callback` → **Save**. Keep the Drive URI too: the client now has two.
@@ -95,28 +100,37 @@ no Google token.
 3. Restart the dev server. The sign-in page now shows **Continue with Google**.
 
 Google lets someone in only when it confirms the exact @licet.ac.in address
-of an account that already exists in the portal. The first time someone signs
-in, whichever way they use, they still have to choose their own password.
+of an account that already exists in the portal. Forgotten passwords work
+the same way: **Forgot your password? Reset it with Google** on the sign-in
+page, then they choose a new one.
 
 If the college's Google admin blocks apps it hasn't approved, members see
-"Access blocked" on Google's screen. Password sign-in still works, so nobody
-is locked out.
+"Access blocked" on Google's screen. People who already chose a password can
+still sign in with it, but new members can't get in until the college's IT
+trusts the app's client ID.
 
-On a server, the address is `https://<your host>/api/auth/google/callback`.
-It always uses the same host as `GOOGLE_REDIRECT_URI`.
+Online, the address is `https://<your site>/api/auth/google/callback`.
+It always uses the same host as `GOOGLE_REDIRECT_URI`. See [DEPLOY.md](DEPLOY.md).
 
 ## What is stored, and where
 
-| File | What | Shared? |
-|---|---|---|
-| `data/google-token.json` | Your Google refresh token, AES-256-GCM encrypted with `TOKEN_SECRET` | Never leaves this computer |
-| `data/cache/drive-scan.json` | Names, sizes and dates of the folder's files (no contents, no e-mail addresses) | Local only |
-| `data/settings.json` | The club folder ID | Local only |
-| `data/portal.db` | Portal accounts: e-mail, name, role, password hash and, once someone signs in with Google, their Google account ID (no Google tokens). Also sessions, the "no bills" marks, the upload log and the activity log | Local only, git-ignored |
-| `data/snapshot/drive-inventory.csv` | The inventory made earlier; used until you connect | Local only, git-ignored (it contains member e-mails) |
+Everything lives in the portal's database: `data/pglite` on this computer
+(git-ignored), or the Neon database online.
+
+| What | Details |
+|---|---|
+| The Drive connection | The Google refresh token, AES-256-GCM encrypted with `TOKEN_SECRET` |
+| The Drive list | Names, sizes and dates of the folder's files (no contents, no e-mail addresses) |
+| The club folder ID | From the Setup page or `DRIVE_ROOT_FOLDER_ID` |
+| Portal accounts | E-mail, name, role, password hash and, once someone signs in with Google, their Google account ID (no Google tokens). Also sessions, the "no bills" marks, the upload log and the activity log |
+
+`data/snapshot/drive-inventory.csv` is the inventory made earlier, used until
+you connect; it stays on this computer (it contains member e-mails). The older
+`data/google-token.json`, `data/settings.json`, `data/cache/drive-scan.json`
+and `data/portal.db` are only read by `npm run db:import`.
 
 **Disconnect** on the Setup page revokes the token at Google and deletes the
-token and the scan.
+token and the Drive list.
 
 ## Troubleshooting
 

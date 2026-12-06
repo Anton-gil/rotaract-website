@@ -398,9 +398,9 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T, i: number
 export async function startUploads(user: SessionUser, input: StartInput): Promise<StartedUpload[]> {
   const d = await getDb();
   // Unfinished uploads older than a week can never finish: Google's sessions have expired.
-  d.prepare("DELETE FROM uploads WHERE finished_at IS NULL AND started_at < ?").run(
+  await d.query("DELETE FROM uploads WHERE finished_at IS NULL AND started_at < $1", [
     new Date(Date.now() - UNFINISHED_KEEP_MS).toISOString(),
-  );
+  ]);
 
   if (!can(user.role, permissionFor(input.type))) {
     throw new UploadError(
@@ -408,10 +408,11 @@ export async function startUploads(user: SessionUser, input: StartInput): Promis
       403,
     );
   }
-  const open = d
-    .prepare("SELECT COUNT(*) AS n FROM uploads WHERE user_id = ? AND finished_at IS NULL AND started_at >= ?")
-    .get(user.id, new Date(Date.now() - 60 * 60 * 1000).toISOString()) as { n: number };
-  if (Number(open.n) >= MAX_OPEN_PER_HOUR) {
+  const [open] = await d.query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM uploads WHERE user_id = $1 AND finished_at IS NULL AND started_at >= $2",
+    [user.id, new Date(Date.now() - 60 * 60 * 1000).toISOString()],
+  );
+  if (Number(open?.n ?? 0) >= MAX_OPEN_PER_HOUR) {
     throw new UploadError("Too many uploads at once. Wait for these to finish, then try again.", 429);
   }
   const gate = await uploadGate();
@@ -436,17 +437,13 @@ export async function startUploads(user: SessionUser, input: StartInput): Promis
 
   const at = now();
   const ids = files.map(() => randomBytes(18).toString("base64url"));
-  const insert = d.prepare(
-    "INSERT INTO uploads (id, user_id, event_slug, doc_type, folder_id, file_name, size, mime_type, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  await d.batch(
+    files.map((f, i) => ({
+      text: `INSERT INTO uploads (id, user_id, event_slug, doc_type, folder_id, file_name, size, mime_type, started_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      params: [ids[i], user.id, event.slug, input.type, folder.id, names[i], f.size, f.contentType, at],
+    })),
   );
-  d.exec("BEGIN");
-  try {
-    files.forEach((f, i) => insert.run(ids[i], user.id, event.slug, input.type, folder.id, names[i], f.size, f.contentType, at));
-    d.exec("COMMIT");
-  } catch (e) {
-    d.exec("ROLLBACK");
-    throw e;
-  }
   return files.map((_, i) => ({ id: ids[i], uploadUrl: urls[i], name: names[i] }));
 }
 
@@ -478,9 +475,10 @@ type UploadRow = {
  */
 export async function finishUpload(user: SessionUser, input: { id: string; fileId: string }): Promise<{ name: string }> {
   const d = await getDb();
-  const row = d
-    .prepare("SELECT id, user_id, event_slug, doc_type, folder_id, file_name, drive_file_id, finished_at FROM uploads WHERE id = ?")
-    .get(input.id) as UploadRow | undefined;
+  const [row] = await d.query<UploadRow>(
+    "SELECT id, user_id, event_slug, doc_type, folder_id, file_name, drive_file_id, finished_at FROM uploads WHERE id = $1",
+    [input.id],
+  );
   if (!row || row.user_id !== user.id) throw new UploadError("That upload wasn't found.", 404);
   if (row.finished_at) {
     // A retry of a finish that already went through.
@@ -494,10 +492,12 @@ export async function finishUpload(user: SessionUser, input: { id: string; fileI
     throw new UploadError("That file isn't the one this upload started.", 400);
   }
 
-  const result = d
-    .prepare("UPDATE uploads SET drive_file_id = ?, finished_at = ? WHERE id = ? AND finished_at IS NULL")
-    .run(input.fileId, now(), row.id);
-  if (Number(result.changes) === 0) return { name: row.file_name };
+  const finished = await d.query<{ id: string }>(
+    "UPDATE uploads SET drive_file_id = $1, finished_at = $2 WHERE id = $3 AND finished_at IS NULL RETURNING id",
+    [input.fileId, now(), row.id],
+  );
+  // Another request finished it first.
+  if (finished.length === 0) return { name: row.file_name };
 
   await logActivity(user.id, "upload", `${row.event_slug}/${row.doc_type}: ${row.file_name}`);
   const folder = await scannedItem(row.folder_id);
@@ -554,7 +554,7 @@ export async function readUploadRequest(request: Request): Promise<{ user: Sessi
   }
   const user = await getCurrentUser();
   if (!user) return { response: uploadFailure("You're signed out. Sign in again, then upload.", 401) };
-  if (user.mustChangePassword) return { response: uploadFailure("Choose a new password first, then upload.", 403) };
+  if (user.needsPassword) return { response: uploadFailure("Choose your password first, then upload.", 403) };
   const tooBig = () => ({ response: uploadFailure("Too many files in one request.", 413) });
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return tooBig();
   let text: string | null;

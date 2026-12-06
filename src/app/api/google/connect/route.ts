@@ -7,7 +7,7 @@ import { can } from "@/lib/roles";
 export async function GET(request: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.redirect(new URL("/login", request.url));
-  if (user.mustChangePassword) return NextResponse.redirect(new URL("/welcome", request.url));
+  if (user.needsPassword) return NextResponse.redirect(new URL("/welcome", request.url));
   if (!can(user.role, "setup")) return NextResponse.redirect(new URL("/setup", request.url));
 
   const cfg = googleConfig();

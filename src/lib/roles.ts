@@ -6,7 +6,7 @@
  */
 
 export const ROLES = {
-  admin: { label: "System admin", note: "Everything, including people and setup" },
+  admin: { label: "System admin", note: "Everything, plus the Admin page: health checks, the full activity log and locked accounts" },
   president: { label: "President", note: "Everything, including people and setup" },
   secretary: { label: "Secretary", note: "Sees everything and uploads documents" },
   treasurer: { label: "Treasurer", note: "Uploads documents and bills, decides when an event has no bills" },
@@ -31,13 +31,15 @@ export type Permission =
   /** switch "No bills for this event" on or off, and upload bills */
   | "bills"
   /** upload reports, posters, attendance, feedback and photos */
-  | "upload";
+  | "upload"
+  /** the Admin page: health checks, the full activity log, unlocking accounts, signing everyone out */
+  | "admin";
 
-const ALL: Permission[] = ["people", "setup", "bills", "upload"];
+const CLUB_LEAD: Permission[] = ["people", "setup", "bills", "upload"];
 
 const PERMISSIONS: Record<Role, readonly Permission[]> = {
-  admin: ALL,
-  president: ALL,
+  admin: [...CLUB_LEAD, "admin"],
+  president: CLUB_LEAD,
   treasurer: ["bills", "upload"],
   secretary: ["upload"],
   director: ["upload"],

@@ -6,38 +6,58 @@ attendance, feedback, photos, bills). Office bearers sign in, upload documents
 straight into the right Drive folder, browse the Drive and see the photos and
 videos.
 
-**Status: Iteration 1.** Sign-in works, but the site still runs on this
-computer only (`127.0.0.1`). Putting it online is a separate step.
+**Status: Iteration 2.** Ready to go online on Vercel with a Neon database:
+follow [docs/DEPLOY.md](docs/DEPLOY.md). It also runs on this computer.
 
-## Run it
+## Run it on this computer
 
 ```
 npm install
+npm run db:import
 npm run dev
 ```
 
-Open <http://localhost:3000> and sign in. With no Google connection, the portal
-shows the saved Drive inventory in `data/snapshot/drive-inventory.csv`. To see
-live data, open links, preview photos and upload, follow
+`npm run db:import` loads the people list and the club folder from the
+git-ignored `data` folder into the local database (`data/pglite`), once. Run
+it while `npm run dev` is stopped. Then open <http://localhost:3000>.
+
+With no Google connection, the portal shows the saved Drive inventory in
+`data/snapshot/drive-inventory.csv`. To sign in with Google, see live data,
+open links, preview photos and upload, follow
 [docs/GOOGLE-SETUP.md](docs/GOOGLE-SETUP.md).
 
 ## Sign-in
 
-- **Accounts:** one per @licet.ac.in address. The first time the portal starts
-  with an empty database it creates the accounts listed in `data/people.csv`
-  (one `email,role` per line). After that, the President or System admin
-  manages people on the People page.
-- **Two ways in, same account:** Google sign-in (only if Google confirms the
-  same address) or the e-mail and password.
-- **First sign-in:** everyone starts with the club's starting password, and
-  whichever way they sign in first, they must choose their own password
-  before anything else.
-- **Limits:** five wrong passwords lock that address for 15 minutes.
-  Forgotten passwords are reset by the President on the People page.
-- **Roles:** System admin and President can do everything. The Treasurer can
-  also upload bills and mark an event as having no bills. Everyone else can
-  see everything and upload the other documents. The rules are in
-  `src/lib/roles.ts`.
+- **Accounts:** one per @licet.ac.in address. The President or a System admin
+  adds people on the People page; `npm run db:import` loads a list in bulk.
+- **First sign-in is with Google**, which proves the person owns that college
+  address. Straight after, they choose a password.
+- **After that, two ways in, same account:** Google, or the e-mail and
+  password.
+- **Forgotten password:** **Forgot your password? Reset it with Google** on
+  the sign-in page. After Google confirms who they are, they choose a new
+  one. The President can also clear someone's password on the People page.
+- **Limits:** five wrong passwords lock that address for 15 minutes. A System
+  admin can unlock it sooner on the Admin page.
+- **Roles:** System admin and President can do everything; only System admins
+  see the Admin page. The Treasurer can also upload bills and mark an event as
+  having no bills. Everyone else can see everything and upload the other
+  documents. The rules are in `src/lib/roles.ts`.
+- **Pinned admins:** addresses in the `ADMIN_EMAILS` setting are always System
+  admins. The People page can't change their role, clear their password or
+  remove them, so the maintainer can't be locked out.
+
+## Admin page
+
+For whoever maintains the portal (System admins only):
+
+- **Health:** the database, the site address, the Google keys,
+  `ADMIN_EMAILS`, the Drive connection (checked live) and the last Drive
+  sync. A gold tick means working; a flame ring says what to fix. It also
+  lists the exact redirect URIs Google Cloud needs.
+- **Locked out:** who is waiting after too many wrong passwords, with Unlock.
+- **Sign out everyone:** ends every session except yours.
+- **Activity:** the last 100 things people did.
 
 ## Uploads
 
@@ -59,17 +79,19 @@ live data, open links, preview photos and upload, follow
 | Path | What |
 |---|---|
 | `src/config/club.ts` | Club details, the six document types, event names and folder aliases |
-| `src/lib/db.ts` | The portal's own data in `data/portal.db` (SQLite, built into Node): people, sessions, settings, uploads |
-| `src/lib/people.ts`, `auth.ts`, `password.ts`, `roles.ts` | Accounts, sessions, password hashing (scrypt), sign-in limits and permissions |
+| `src/lib/sql.ts`, `src/lib/db.ts` | The portal's own data in Postgres: Neon online (`DATABASE_URL`), PGlite in `data/pglite` on this computer. People, sessions, settings, uploads, the Drive connection and list, the activity log |
+| `scripts/import-local.mjs` | `npm run db:import`: loads people and settings from `data/` into either database |
+| `src/lib/people.ts`, `auth.ts`, `password.ts`, `roles.ts`, `admins.ts` | Accounts, sessions, password hashing (scrypt), sign-in limits, permissions and the `ADMIN_EMAILS` pinned admins |
 | `src/lib/google-signin.ts` | "Continue with Google" (OpenID Connect, sign-in only; keeps no Google token) |
 | `src/lib/drive.ts` | Snapshot parser, Google OAuth for Drive, encrypted token store, Drive scan, and the two Drive writes (new folder, new file) |
+| `src/lib/health.ts`, `src/app/(portal)/admin/*` | The Admin page's health checks and actions |
 | `src/lib/uploads.ts`, `src/app/api/uploads/*`, `src/components/upload-button.tsx` | Uploads: file checks, naming, folders, and the browser side |
 | `src/lib/portal.ts` | Turns the Drive listing into events, gaps, Drive health and albums |
 | `src/app/(auth)/*` | Sign-in and first-password screens |
-| `src/app/(portal)/*` | Overview, events, library, media, people, account, setup |
+| `src/app/(portal)/*` | Overview, events, library, media, people, account, setup, admin |
 | `src/proxy.ts` | Sends visitors without a session to the sign-in page |
 | `src/components/ui.tsx` | Shared design pieces, including the gold document ticks. The rules are in [docs/DESIGN.md](docs/DESIGN.md) |
-| `data/` | Local only and git-ignored: people list, database, snapshot, token, scan cache, settings |
+| `data/` | Local only and git-ignored: people list, local database, snapshot, and the older files `db:import` reads |
 
 New event folders in the Drive appear automatically. Add an entry in
 `src/config/club.ts` only to give an event a nicer name, merge folders that use
@@ -78,12 +100,15 @@ spending, use the "No bills for this event" switch on its Bills card.
 
 ## Privacy
 
-- `data/` (with the people list, database and Google token) and `.env.local`
-  are never committed.
+- `data/` (with the people list, local database and Google token) and
+  `.env.local` are never committed. Online, members' addresses live only in
+  the Neon database, and the settings only in Vercel's environment variables.
+- The Drive connection is encrypted with `TOKEN_SECRET` before it is saved.
 - Passwords are stored only as scrypt hashes, and sessions only as SHA-256
   hashes of a random token.
 - Drive owners' e-mail addresses are reduced to "Club" or "Member" as soon as
   they are read, and are never stored or shown. Members' own addresses appear
-  only on the People page, for the President and System admin.
+  only on the People page (President and System admins) and the Admin page
+  (System admins).
 - The portal only ever adds files and folders to Drive. It never edits, moves
   or deletes anything there.

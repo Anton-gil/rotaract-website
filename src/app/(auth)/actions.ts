@@ -12,7 +12,7 @@ export type WelcomeState = { error?: string; name?: string };
 
 const EMAIL_MAX = 254;
 const NAME_MAX = 80;
-const NO_MATCH = "That e-mail and password don't match.";
+const NO_MATCH = "That e-mail and password don't match. First time here? Use Continue with Google.";
 
 const text = (value: FormDataEntryValue | null) => (typeof value === "string" ? value : "");
 
@@ -34,9 +34,10 @@ export async function signInAction(_prev: SignInState, formData: FormData): Prom
   if (minutes > 0) return { error: lockMessage(minutes), email };
 
   const person = await findForSignIn(email);
-  // Unknown addresses are checked against a dummy hash so they take as long as real ones.
+  // Unknown addresses, and accounts with no password yet, are checked against a dummy
+  // hash so they take as long as real ones and get the same answer.
   const ok = await verifyPassword(password, person?.passwordHash ?? (await dummyHash()));
-  if (!person || !person.active || !ok) {
+  if (!person || !person.active || person.passwordHash === null || !ok) {
     const locked = await lockedFor(email);
     return { error: locked > 0 ? lockMessage(locked) : NO_MATCH, email };
   }
@@ -44,13 +45,13 @@ export async function signInAction(_prev: SignInState, formData: FormData): Prom
   await clearFailures(email);
   await startSession(person.id);
   await recordSignIn(person.id, "password");
-  redirect(person.mustChangePassword ? "/welcome" : safeNext(text(formData.get("next"))));
+  redirect(safeNext(text(formData.get("next"))));
 }
 
-/** The first sign-in: name and a password of their own, replacing the starting one. */
+/** Straight after the first Google sign-in (or a reset): their name, and a password for e-mail sign-in. */
 export async function setFirstPasswordAction(_prev: WelcomeState, formData: FormData): Promise<WelcomeState> {
-  const user = await requireUser({ allowStartingPassword: true });
-  if (!user.mustChangePassword) redirect("/");
+  const user = await requireUser({ allowNoPassword: true });
+  if (!user.needsPassword) redirect("/");
 
   const name = text(formData.get("name"))
     .replace(/\p{Cc}/gu, " ")

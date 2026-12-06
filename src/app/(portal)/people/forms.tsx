@@ -73,8 +73,8 @@ type Confirming = "reset" | "remove" | null;
 
 /**
  * Role, position, password reset and remove/restore for one person. Reset
- * and remove ask once more before they run. The signed-in person can only
- * change their own position here.
+ * and remove ask once more before they run. The signed-in person, and an
+ * admin set in ADMIN_EMAILS, can only have their position changed here.
  */
 export function PersonControls({
   id,
@@ -83,6 +83,8 @@ export function PersonControls({
   position,
   active,
   self,
+  pinned = false,
+  hasPassword = true,
   roles,
 }: {
   id: number;
@@ -91,8 +93,12 @@ export function PersonControls({
   position: string | null;
   active: boolean;
   self: boolean;
+  pinned?: boolean;
+  /** False until they choose one: there is nothing to reset yet. */
+  hasPassword?: boolean;
   roles: readonly RoleOption[];
 }) {
+  const fixedRole = self || pinned;
   const [state, action] = useActionState(managePersonAction, START);
   const [confirming, setConfirming] = useState<Confirming>(null);
   // Close the confirm step once its action has answered.
@@ -130,12 +136,12 @@ export function PersonControls({
         <label htmlFor={`${fieldId}-role`} className="sr-only">
           Role for {name}
         </label>
-        {self && <input type="hidden" name="role" value={role} />}
+        {fixedRole && <input type="hidden" name="role" value={role} />}
         <Select
           id={`${fieldId}-role`}
-          name={self ? undefined : "role"}
-          disabled={self}
-          title={self ? "You can't change your own role" : undefined}
+          name={fixedRole ? undefined : "role"}
+          disabled={fixedRole}
+          title={self ? "You can't change your own role" : pinned ? "Set in the hosting settings (ADMIN_EMAILS)" : undefined}
           defaultValue={state.values?.role ?? role}
           className="sm:w-48 sm:shrink-0"
         >
@@ -169,11 +175,15 @@ export function PersonControls({
           </Link>{" "}
           page.
         </p>
+      ) : pinned ? (
+        <p className="text-xs leading-relaxed text-fg-faint">
+          System admin set in the hosting settings (ADMIN_EMAILS), so the role, password and access can&rsquo;t be changed here.
+        </p>
       ) : confirming === "reset" ? (
         <form action={action} className="flex flex-wrap items-center gap-2">
           {hidden("reset")}
           <p className="w-full text-sm text-fg-muted">
-            Reset {name}&rsquo;s password to the starting password? They&rsquo;ll be signed out and must choose a new one.
+            Clear {name}&rsquo;s password? They&rsquo;ll be signed out, then sign in with Google and choose a new one.
           </p>
           <SubmitButton variant="danger" busy="Resetting…">
             Confirm reset
@@ -197,9 +207,11 @@ export function PersonControls({
         </form>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setConfirming("reset")} className={`${BUTTON_BASE} ${BUTTON_STYLES.secondary}`}>
-            Reset password
-          </button>
+          {hasPassword && (
+            <button type="button" onClick={() => setConfirming("reset")} className={`${BUTTON_BASE} ${BUTTON_STYLES.secondary}`}>
+              Reset password
+            </button>
+          )}
           <button type="button" onClick={() => setConfirming("remove")} className={`${BUTTON_BASE} ${DANGER_BUTTON}`}>
             Remove
           </button>

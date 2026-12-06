@@ -17,13 +17,6 @@ const KEYLEN = 64;
 // 128 * N * r bytes is needed; leave headroom.
 const MAXMEM = 64 * 1024 * 1024;
 
-/**
- * Every account starts with this password and must change it at the first
- * sign-in, whether that sign-in is with Google or with the password. It is
- * never shown on the site.
- */
-export const STARTING_PASSWORD = "licet@123";
-
 export const PASSWORD_MIN = 8;
 export const PASSWORD_MAX = 128;
 
@@ -56,7 +49,6 @@ export function passwordProblem(password: string, email: string): string | null 
   if (password.length < PASSWORD_MIN) return `Use at least ${PASSWORD_MIN} characters.`;
   if (password.length > PASSWORD_MAX) return `Use at most ${PASSWORD_MAX} characters.`;
   const lower = password.trim().toLowerCase();
-  if (lower === STARTING_PASSWORD) return "Choose a password other than the starting one.";
   const local = email.split("@")[0].toLowerCase();
   if (lower === email.toLowerCase() || lower === local) return "Don't use your e-mail address as the password.";
   return null;

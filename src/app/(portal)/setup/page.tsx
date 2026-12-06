@@ -41,9 +41,9 @@ const CLUB_ACCOUNT = `${CLUB.clubAccountName}@${CLUB.emailDomain}`;
 
 const PRIVACY = [
   "Drive access to list, preview and add files: uploads go into the right event folders. The portal never edits, moves or deletes anything in the Drive.",
-  "Your Google refresh token is encrypted and stays on this computer, in the data folder.",
+  "Google's access key is encrypted with the portal's TOKEN_SECRET before it is saved in the portal's database.",
   "Owners' e-mail addresses are never shown. Files are only marked Club or Member.",
-  "Only people on the club's list can sign in. Until the portal is put online, it only runs on this computer (127.0.0.1).",
+  "Only people on the club's list can sign in, and only after Google confirms their college address.",
 ];
 
 const FULL_ACCESS =
@@ -91,7 +91,8 @@ async function Setup({ searchParams }: { searchParams: PageProps<"/setup">["sear
         <Step n={1} done={status.configured} title="Create a Google sign-in client">
           <p>
             Follow <code className={CODE}>docs/GOOGLE-SETUP.md</code>: create a free Google Cloud project, turn on the Drive API and make an OAuth
-            client. Put its values in <code className={CODE}>.env.local</code> and restart the dev server.
+            client. Online, put its values in Vercel&rsquo;s environment variables and redeploy (see{" "}
+            <code className={CODE}>docs/DEPLOY.md</code>); on a computer, in <code className={CODE}>.env.local</code>, then restart.
           </p>
           {!status.configured && status.missing.length > 0 && (
             <p className="text-flame-400">
@@ -226,7 +227,7 @@ function flashMessage(sp: Record<string, string | string[] | undefined>, status:
   if (one("synced")) return { ok: true, text: `Synced ${formatNumber(Number(one("synced")))} items from the Drive.` };
   if (one("saved")) return { ok: true, text: "Folder saved." };
   if (one("disconnected")) {
-    return { ok: true, text: "Disconnected. Google access was revoked and the live copy was deleted, so the portal shows the saved snapshot again." };
+    return { ok: true, text: "Disconnected. Google access was revoked and the portal's copy of the Drive list was deleted." };
   }
   return null;
 }

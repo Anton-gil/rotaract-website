@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { CLUB } from "@/config/club";
 import { getCurrentUser, safeNext } from "@/lib/auth";
 import { googleConfig } from "@/lib/drive";
+import { TEXT_LINK } from "@/components/ui";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -26,8 +27,17 @@ export default function LoginPage(props: PageProps<"/login">) {
         <Login searchParams={props.searchParams} />
       </Suspense>
       <div className="mt-6 space-y-2 text-center text-sm leading-relaxed text-fg-muted">
-        <p>First time here? Use the starting password the club gave you. You&rsquo;ll choose your own straight after.</p>
-        <p>Forgot your password? Ask the President to reset it.</p>
+        <p>
+          First time here? Continue with Google using your @{CLUB.emailDomain} account. You&rsquo;ll choose a password straight
+          after, for signing in with your e-mail next time.
+        </p>
+        <p>
+          Forgot your password?{" "}
+          <a href="/api/auth/google?reset=1" className={TEXT_LINK}>
+            Reset it with Google
+          </a>
+          .
+        </p>
       </div>
     </>
   );
@@ -39,7 +49,7 @@ async function Login({ searchParams }: { searchParams: PageProps<"/login">["sear
   const next = safeNext(one("next"));
 
   const user = await getCurrentUser();
-  if (user) redirect(user.mustChangePassword ? "/welcome" : next);
+  if (user) redirect(user.needsPassword ? "/welcome" : next);
 
   const googleHref = googleConfig().ready ? `/api/auth/google${next === "/" ? "" : `?next=${encodeURIComponent(next)}`}` : null;
   return <LoginForm next={next} googleHref={googleHref} notice={GOOGLE_ERRORS.get(one("error"))} />;

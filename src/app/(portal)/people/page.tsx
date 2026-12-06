@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
-import { CLUB, EVENTS } from "@/config/club";
+import { CLUB } from "@/config/club";
+import { describeActivity } from "@/lib/activity-text";
 import { requireUser } from "@/lib/auth";
 import { formatDate, formatNumber, plural, timeAgo } from "@/lib/format";
-import { displayName, listPeople, recentActivity, type Activity, type Person } from "@/lib/people";
-import { can, isRole, ROLE_KEYS, ROLES } from "@/lib/roles";
+import { displayName, listPeople, recentActivity, type Person } from "@/lib/people";
+import { can, ROLE_KEYS, ROLES } from "@/lib/roles";
 import { Card, DocMark, PageHeader, Section, Skeleton, cardClass } from "@/components/ui";
 import { Avatar } from "../account/avatar";
 import { AddPersonForm, PersonControls, type RoleOption } from "./forms";
@@ -45,7 +46,7 @@ async function People() {
 
   const { people, activity, now } = await loadPeople();
   const active = people.filter((p) => p.active);
-  const own = active.filter((p) => !p.mustChangePassword).length;
+  const own = active.filter((p) => !p.needsPassword).length;
   const waiting = active.length - own;
   const removed = people.length - active.length;
   const names = new Map(people.map((p) => [p.email.toLowerCase(), displayName(p)]));
@@ -53,7 +54,7 @@ async function People() {
 
   const figures = [
     { label: "People with access", value: active.length, risk: false },
-    { label: "Signed in with their own password", value: own, risk: false },
+    { label: "Set up with their own password", value: own, risk: false },
     { label: "Yet to sign in", value: waiting, risk: waiting > 0 },
   ];
 
@@ -74,8 +75,7 @@ async function People() {
             ))}
           </dl>
           <p className="mt-5 text-xs leading-relaxed text-fg-faint">
-            Everyone starts on the club&rsquo;s starting password and must choose their own at their first sign-in, with
-            the password or with Google.
+            Everyone signs in with Google the first time, then chooses a password for signing in with their e-mail.
             {removed > 0 && ` ${plural(removed, "removed account")} kept for the record.`}
           </p>
         </Card>
@@ -83,7 +83,7 @@ async function People() {
         <Card className="p-5 sm:p-6">
           <h2 className="text-base font-semibold text-fg">Add a person</h2>
           <p className="mb-5 mt-1 text-sm leading-relaxed text-fg-muted">
-            They sign in with this address, using a password or Google. Both open the same account.
+            Their first sign-in is with Google on this address; then they choose a password. Both open the same account.
           </p>
           <AddPersonForm domain={CLUB.emailDomain} roles={ROLE_OPTIONS} />
           <details className="mt-6 border-t border-edge pt-4">
@@ -123,7 +123,7 @@ async function People() {
           <ol className={`${cardClass()} divide-y divide-edge px-5 sm:px-6`}>
             {activity.map((a) => (
               <li key={a.id} className="flex items-baseline justify-between gap-4 py-3">
-                <p className="min-w-0 text-sm text-fg [overflow-wrap:anywhere]">{describe(a, nameOf)}</p>
+                <p className="min-w-0 text-sm text-fg [overflow-wrap:anywhere]">{describeActivity(a, nameOf)}</p>
                 <time dateTime={a.at} title={formatDate(a.at)} className="tabular shrink-0 text-xs text-fg-faint">
                   {timeAgo(a.at, now)}
                 </time>
@@ -163,6 +163,8 @@ function PersonRow({ person: p, self, now }: { person: Person; self: boolean; no
           position={p.position}
           active={p.active}
           self={self}
+          pinned={p.pinned}
+          hasPassword={!p.needsPassword}
           roles={ROLE_OPTIONS}
         />
       </div>
@@ -173,7 +175,7 @@ function PersonRow({ person: p, self, now }: { person: Person; self: boolean; no
 /** A gold tick for people on their own password, a flame ring for those still to sign in. */
 function PersonStatus({ person: p, now }: { person: Person; now: number }) {
   if (!p.active) return <p className="mt-2 text-xs font-medium text-fg-faint">Removed</p>;
-  if (!p.mustChangePassword) {
+  if (!p.needsPassword) {
     return (
       <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-gold-300">
         <DocMark state="filed" size="sm" />
@@ -186,58 +188,11 @@ function PersonStatus({ person: p, now }: { person: Person; now: number }) {
   return (
     <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-flame-400">
       <DocMark state="missing" size="sm" />
-      <span className="min-w-0">{p.lastSignInAt ? "Must choose a new password at next sign-in" : "Hasn’t signed in yet"}</span>
+      <span className="min-w-0">
+        {p.lastSignInAt ? "Password cleared: signs in with Google next, then picks a new one" : "Hasn’t signed in yet"}
+      </span>
     </p>
   );
-}
-
-// ---------------------------------------------------------------- activity
-
-const roleLabel = (key: string) => (isRole(key) ? ROLES[key].label : key);
-const possessive = (name: string) => `${name}’s`;
-const eventName = (slug: string) => (Object.hasOwn(EVENTS, slug) ? EVENTS[slug].name : slug);
-
-/** One line of the log in plain words: "Jenni changed Vibin’s role to Treasurer". */
-function describe(a: Activity, nameOf: (email: string) => string): string {
-  const who = a.who ?? "The portal";
-  const d = a.detail ?? "";
-  switch (a.action) {
-    case "sign-in":
-      return d === "google" ? `${who} signed in with Google` : `${who} signed in with their password`;
-    case "password.change":
-      return `${who} changed their password`;
-    case "people.import":
-      return d ? `Imported ${d}` : "Imported the people list";
-    case "people.add": {
-      const m = /^(.+) as (\w+)$/.exec(d);
-      return m ? `${who} added ${nameOf(m[1])} as ${roleLabel(m[2])}` : `${who} added ${d}`;
-    }
-    case "people.role": {
-      const m = /^(.+): (\w+) → (\w+)$/.exec(d);
-      return m ? `${who} changed ${possessive(nameOf(m[1]))} role to ${roleLabel(m[3])}` : `${who} changed a role`;
-    }
-    case "people.position": {
-      const i = d.indexOf(": ");
-      if (i < 0) return `${who} changed a position`;
-      const person = possessive(nameOf(d.slice(0, i)));
-      const position = d.slice(i + 2);
-      return position === "none" ? `${who} cleared ${person} position` : `${who} set ${person} position to ${position}`;
-    }
-    case "people.reset":
-      return `${who} reset ${possessive(nameOf(d))} password`;
-    case "people.remove":
-      return `${who} removed ${nameOf(d)}`;
-    case "people.restore":
-      return `${who} restored ${nameOf(d)}`;
-    case "event.no-bills":
-      return `${who} marked ${eventName(d)} as having no bills`;
-    case "event.bills-needed":
-      return `${who} said ${eventName(d)} needs bills again`;
-    case "upload":
-      return d ? `${who} uploaded ${d}` : `${who} uploaded a document`;
-    default:
-      return d ? `${who}: ${a.action} (${d})` : `${who}: ${a.action}`;
-  }
 }
 
 function PeopleSkeleton() {

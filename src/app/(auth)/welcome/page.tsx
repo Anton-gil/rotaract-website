@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { requireUser } from "@/lib/auth";
-import { googleConfig } from "@/lib/drive";
 import { PASSWORD_MIN } from "@/lib/password";
 import { TEXT_LINK } from "@/components/ui";
 import { signOutAction } from "../actions";
@@ -24,15 +23,15 @@ export default function WelcomePage() {
 }
 
 async function Welcome() {
-  const user = await requireUser({ allowStartingPassword: true });
-  if (!user.mustChangePassword) redirect("/");
+  const user = await requireUser({ allowNoPassword: true });
+  if (!user.needsPassword) redirect("/");
   const first = user.name?.trim().split(/\s+/)[0];
 
   return (
     <>
       <p className="mb-6 mt-3 text-center text-[15px] leading-relaxed text-fg-muted">
-        Welcome{first ? `, ${first}` : ""}. Choose your own password before you go on.
-        {googleConfig().ready ? " You can sign in with it or with Google." : ""}
+        Welcome{first ? `, ${first}` : ""}. Choose a password before you go on, so you can also sign in with your e-mail.
+        Google sign-in keeps working too.
       </p>
       <WelcomeForm email={user.email} name={user.name ?? ""} minLength={PASSWORD_MIN} />
       <form action={signOutAction} className="mt-6 text-center text-sm text-fg-muted">

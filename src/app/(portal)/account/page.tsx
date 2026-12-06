@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
-import { ChevronRight, Settings2, Users } from "lucide-react";
+import { ChevronRight, Settings2, ShieldCheck, Users } from "lucide-react";
 import { signOutAction } from "@/app/(auth)/actions";
 import { requireUser } from "@/lib/auth";
 import { PASSWORD_MIN } from "@/lib/password";
@@ -38,6 +38,12 @@ async function Account() {
       label: "Setup",
       note: "Connect Google Drive and sync the club folder",
       icon: Settings2,
+    },
+    can(user.role, "admin") && {
+      href: "/admin",
+      label: "Admin",
+      note: "Health checks, the activity log and locked accounts",
+      icon: ShieldCheck,
     },
   ].filter((x) => x !== false);
 

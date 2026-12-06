@@ -29,16 +29,22 @@ function Wordmark({ className = "" }: { className?: string }) {
   return <span className={`font-display font-bold uppercase tracking-[0.08em] text-gold-400 ${className}`}>{CLUB.shortName}</span>;
 }
 
-/** The side nav, with People and Setup for those allowed to open them. */
+/** The side nav, with People, Setup and Admin for those allowed to open them. */
 async function SideNavForUser() {
   const user = await getCurrentUser();
-  return <SideNav people={user ? can(user.role, "people") : false} setup={user ? can(user.role, "setup") : false} />;
+  return (
+    <SideNav
+      people={user ? can(user.role, "people") : false}
+      setup={user ? can(user.role, "setup") : false}
+      admin={user ? can(user.role, "admin") : false}
+    />
+  );
 }
 
 /**
  * Who is signed in, at the foot of the side nav: links to Account, with a
  * round sign-out button. Uses requireUser, so a stale session goes to the
- * sign-in page and someone still on the starting password goes to /welcome.
+ * sign-in page and someone who has not chosen a password yet goes to /welcome.
  */
 async function UserBlock() {
   const user = await requireUser();

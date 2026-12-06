@@ -11,7 +11,7 @@ const SIZES = [200, 400, 800, 1600];
 export async function GET(request: NextRequest, ctx: RouteContext<"/api/drive/thumbnail/[id]">) {
   const user = await getCurrentUser();
   if (!user) return new Response("Sign in first", { status: 401 });
-  if (user.mustChangePassword) return new Response("Choose your own password first", { status: 403 });
+  if (user.needsPassword) return new Response("Choose your password first", { status: 403 });
   const { id } = await ctx.params;
   if (!/^[\w-]{10,100}$/.test(id)) return new Response("Bad file id", { status: 400 });
   if (!(await isKnownFile(id))) return new Response("Not found", { status: 404 });

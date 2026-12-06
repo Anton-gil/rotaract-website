@@ -79,7 +79,7 @@ export async function addPersonAction(_prev: PeopleState, formData: FormData): P
     if ("error" in read) return { error: read.error, values };
     await addPerson({ email, role: rawRole, position: read.position }, actorId);
     return {
-      ok: `Added ${email} as ${ROLES[rawRole].label}. They can sign in now with the starting password or Google, and choose their own password the first time.`,
+      ok: `Added ${email} as ${ROLES[rawRole].label}. They can sign in now with Google, and choose their own password straight after.`,
     };
   });
 }
@@ -111,7 +111,7 @@ export async function managePersonAction(_prev: PeopleState, formData: FormData)
         if (!person.active) return { error: `Restore ${name} first.` };
         await resetPassword(id, actorId);
         return {
-          ok: `${name}’s password is back to the starting password and they were signed out. They must choose a new one at their next sign-in. The portal can’t send e-mails yet, so tell them yourself.`,
+          ok: `${name}’s password was cleared and they were signed out. Next time they sign in with Google and choose a new one. The portal can’t send e-mails yet, so tell them yourself.`,
         };
       }
       case "remove": {

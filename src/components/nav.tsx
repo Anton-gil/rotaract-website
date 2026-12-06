@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, CircleUser, FolderOpen, Home, Images, Settings2, Users, type LucideIcon } from "lucide-react";
+import { CalendarDays, CircleUser, FolderOpen, Home, Images, Settings2, ShieldCheck, Users, type LucideIcon } from "lucide-react";
 
 type Item = {
   href: string;
@@ -21,8 +21,9 @@ const MAIN: readonly Item[] = [
 
 const PEOPLE: Item = { href: "/people", label: "People", icon: Users };
 const SETUP: Item = { href: "/setup", label: "Setup", icon: Settings2 };
-/** Phones reach People and Setup from the Account page, so Account stays lit there too. */
-const ACCOUNT: Item = { href: "/account", label: "Account", icon: CircleUser, also: ["/people", "/setup"] };
+const ADMIN: Item = { href: "/admin", label: "Admin", icon: ShieldCheck };
+/** Phones reach People, Setup and Admin from the Account page, so Account stays lit there too. */
+const ACCOUNT: Item = { href: "/account", label: "Account", icon: CircleUser, also: ["/people", "/setup", "/admin"] };
 
 const TABS: readonly Item[] = [...MAIN, ACCOUNT];
 
@@ -35,12 +36,12 @@ function isActive(pathname: string | null, item: Item) {
   return matches(pathname, item.href) || (item.also ?? []).some((href) => matches(pathname, href));
 }
 
-/** Which admin pages the signed-in person can open. Both default to false. */
-export type NavAccess = { people?: boolean; setup?: boolean };
+/** Which admin pages the signed-in person can open. All default to false. */
+export type NavAccess = { people?: boolean; setup?: boolean; admin?: boolean };
 
-/** Desktop: pill links down the side; the current page is a gold pill. People and Setup only for those allowed. */
-export function SideNavLinks({ pathname, people = false, setup = false }: { pathname: string | null } & NavAccess) {
-  const items = [...MAIN, ...(people ? [PEOPLE] : []), ...(setup ? [SETUP] : [])];
+/** Desktop: pill links down the side; the current page is a gold pill. People, Setup and Admin only for those allowed. */
+export function SideNavLinks({ pathname, people = false, setup = false, admin = false }: { pathname: string | null } & NavAccess) {
+  const items = [...MAIN, ...(people ? [PEOPLE] : []), ...(setup ? [SETUP] : []), ...(admin ? [ADMIN] : [])];
   return (
     <nav aria-label="Main" className="flex flex-col gap-1 px-4 py-4">
       {items.map((item) => {
@@ -64,13 +65,13 @@ export function SideNavLinks({ pathname, people = false, setup = false }: { path
   );
 }
 
-export function SideNav({ people = false, setup = false }: NavAccess) {
-  return <SideNavLinks pathname={usePathname()} people={people} setup={setup} />;
+export function SideNav({ people = false, setup = false, admin = false }: NavAccess) {
+  return <SideNavLinks pathname={usePathname()} people={people} setup={setup} admin={admin} />;
 }
 
 /**
  * Phones: a floating pill of five round icon buttons; the current page is a
- * gold disc. The same for everyone: People and Setup are on the Account page.
+ * gold disc. The same for everyone: People, Setup and Admin are on the Account page.
  */
 export function TabBarLinks({ pathname }: { pathname: string | null }) {
   return (

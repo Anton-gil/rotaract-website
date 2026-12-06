@@ -69,7 +69,7 @@ export function WelcomeForm({ email, name, minLength }: { email: string; name: s
           className={INPUT}
         />
         <p id="password-hint" className={HINT}>
-          At least {minLength} characters, and not the starting password.
+          At least {minLength} characters.
         </p>
       </div>
 

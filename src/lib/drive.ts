@@ -1,9 +1,13 @@
 /**
  * Drive data for the portal, from one of two sources:
  *  - live: a scan of the club folder through the Google account connected on
- *    /setup (saved in data/cache/drive-scan.json);
- *  - snapshot: the inventory CSV made by tools/drive-inventory (no links or
- *    previews, but enough to show what exists).
+ *    /setup, saved in the database (drive_scan, plus drive_added for what the
+ *    portal added since);
+ *  - snapshot: the inventory CSV made by tools/drive-inventory, on this
+ *    computer only (no links or previews, but enough to show what exists).
+ *
+ * The club folder ID and the Google token (encrypted with TOKEN_SECRET) are in
+ * the database's settings table.
  *
  * The portal writes to Drive in exactly two ways: it creates a folder, and it
  * creates a file (uploads, see src/lib/uploads.ts). It never updates, moves,
@@ -13,9 +17,12 @@
  * read and never stored or shown. Everything here runs on the server only.
  */
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+import { gunzip, gzip } from "node:zlib";
 import { CLUB } from "@/config/club";
+import { getDb, now } from "@/lib/db";
 
 export type Ownership = "club" | "member" | "unknown";
 export type Category =
@@ -65,18 +72,11 @@ export type DriveData = {
   memberAccounts: number;
 };
 
-// Each path is spelled out in full so the bundler only traces the data folder.
-const FILES = {
-  snapshot: path.join(process.cwd(), "data", "snapshot", "drive-inventory.csv"),
-  scan: path.join(process.cwd(), "data", "cache", "drive-scan.json"),
-  token: path.join(process.cwd(), "data", "google-token.json"),
-  settings: path.join(process.cwd(), "data", "settings.json"),
-};
-const DIRS = {
-  [FILES.scan]: path.join(process.cwd(), "data", "cache"),
-  [FILES.token]: path.join(process.cwd(), "data"),
-  [FILES.settings]: path.join(process.cwd(), "data"),
-};
+// Exists only on this computer; the comment keeps the build from packing the data folder into the online version.
+const SNAPSHOT_FILE = path.join(/* turbopackIgnore: true */ process.cwd(), "data", "snapshot", "drive-inventory.csv");
+
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 const SHORTCUT_MIME = "application/vnd.google-apps.shortcut";
@@ -168,17 +168,23 @@ export async function loadDriveData(): Promise<DriveData> {
 }
 
 async function loadWithIds() {
-  const scan = await statOrNull(FILES.scan);
-  const snap = scan ? null : await statOrNull(FILES.snapshot);
-  const key = scan ? `scan:${scan.mtimeMs}:${scan.size}` : snap ? `snap:${snap.mtimeMs}` : "empty";
+  // A small question first: has anything changed since this server last read the list?
+  const [v] = await (await getDb()).query<{ version: number | null; added: number; last: string | null }>(
+    `SELECT (SELECT version FROM drive_scan WHERE id = 1) AS version,
+            (SELECT count(*)::int FROM drive_added) AS added,
+            (SELECT max(added_at)::text FROM drive_added) AS last`,
+  );
+  const version = v?.version ?? null;
+  const snap = version === null ? await statOrNull(SNAPSHOT_FILE) : null;
+  const key = version !== null ? `scan:${version}:${v.added}:${v.last}` : snap ? `snap:${snap.mtimeMs}` : "empty";
   if (memo?.key === key) return memo;
 
-  // A damaged scan file counts as no scan: the portal falls back to the snapshot until the next sync.
-  let data = scan ? await readScanFile() : null;
+  // A damaged scan counts as no scan: the portal falls back to the snapshot until the next sync.
+  let data = version !== null ? await readScan() : null;
   if (!data) {
-    const snapshot = snap ?? (await statOrNull(FILES.snapshot));
+    const snapshot = snap ?? (await statOrNull(SNAPSHOT_FILE));
     data = snapshot
-      ? parseSnapshot(await readFile(/*turbopackIgnore: true*/ FILES.snapshot, "utf8"), snapshot.mtime.toISOString())
+      ? parseSnapshot(await readFile(/*turbopackIgnore: true*/ SNAPSHOT_FILE, "utf8"), snapshot.mtime.toISOString())
       : { source: "empty", rootName: "Club Drive", asOf: null, items: [], memberAccounts: 0 };
   }
   const ids = new Set(data.items.flatMap((i) => (i.id ? [i.id] : [])));
@@ -186,22 +192,39 @@ async function loadWithIds() {
   return memo;
 }
 
-/** The live scan, or null when there is none or it can't be read (logged, not thrown). */
-async function readScanFile(): Promise<DriveData | null> {
-  let text: string;
+/** The live scan with what the portal added since, or null when there is none or it can't be read (logged, not thrown). */
+async function readScan(): Promise<DriveData | null> {
+  const d = await getDb();
+  const [row] = await d.query<{ data: string }>("SELECT data FROM drive_scan WHERE id = 1");
+  if (!row) return null;
+  let data: DriveData;
   try {
-    text = await readFile(/*turbopackIgnore: true*/ FILES.scan, "utf8");
-  } catch {
+    data = JSON.parse((await gunzipAsync(Buffer.from(row.data, "base64"))).toString("utf8")) as DriveData;
+  } catch (e) {
+    console.error("The saved Drive list can't be read; ignoring it until the next sync.", e instanceof Error ? e.message : e);
     return null;
   }
-  try {
-    const data = JSON.parse(text) as DriveData;
-    if (data && data.source === "live" && Array.isArray(data.items)) return data;
-    console.error("Drive scan file has an unexpected shape; ignoring it until the next sync.");
-  } catch (e) {
-    console.error("Drive scan file is not valid JSON; ignoring it until the next sync.", e instanceof Error ? e.message : e);
+  if (!data || data.source !== "live" || !Array.isArray(data.items)) {
+    console.error("The saved Drive list has an unexpected shape; ignoring it until the next sync.");
+    return null;
   }
-  return null;
+  const added = await d.query<{ item: string }>("SELECT item FROM drive_added ORDER BY added_at");
+  if (added.length > 0) {
+    const known = new Set(data.items.map((i) => i.id));
+    for (const r of added) {
+      try {
+        const item = JSON.parse(r.item) as DriveItem;
+        if (item.id && !known.has(item.id)) {
+          data.items.push(item);
+          known.add(item.id);
+        }
+      } catch {
+        // A damaged row: the next sync lists the file anyway.
+      }
+    }
+    data.items.sort((a, b) => a.path.localeCompare(b.path));
+  }
+  return data;
 }
 
 /** True when the file ID belongs to the scanned club folder (guards the thumbnail proxy). */
@@ -280,19 +303,26 @@ export function parseSnapshot(text: string, asOf: string): DriveData {
 
 // --------------------------------------------------------------- settings
 
-type Settings = { folderId?: string };
+const FOLDER_KEY = "drive_folder";
+const TOKEN_KEY = "drive_token";
 
-async function readJson<T>(file: string): Promise<T | null> {
-  try {
-    return JSON.parse(await readFile(/*turbopackIgnore: true*/ file, "utf8")) as T;
-  } catch {
-    return null;
-  }
+async function getSetting(key: string): Promise<string | null> {
+  const [row] = await (await getDb()).query<{ value: string }>("SELECT value FROM settings WHERE key = $1", [key]);
+  return row?.value ?? null;
 }
 
-async function writeJson(file: string, value: unknown) {
-  await mkdir(DIRS[file], { recursive: true });
-  await writeFile(file, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
+async function setSetting(key: string, value: string) {
+  await (await getDb()).query(
+    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, $3)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [key, value, now()],
+  );
+}
+
+/** Forgets the saved Drive list, so nothing points into a tree the portal no longer reads. */
+async function clearScan() {
+  await (await getDb()).batch([{ text: "DELETE FROM drive_scan" }, { text: "DELETE FROM drive_added" }]);
+  memo = null;
 }
 
 const DRIVE_ID = /^[\w-]{10,100}$/;
@@ -311,16 +341,15 @@ export function extractFolderId(input: string): string | null {
 }
 
 export async function getFolderId(): Promise<string | null> {
-  const settings = await readJson<Settings>(FILES.settings);
-  const id = settings?.folderId ?? process.env.DRIVE_ROOT_FOLDER_ID?.trim() ?? "";
+  const id = (await getSetting(FOLDER_KEY)) ?? process.env.DRIVE_ROOT_FOLDER_ID?.trim() ?? "";
   return DRIVE_ID.test(id) ? id : null;
 }
 
 export async function saveFolderId(id: string) {
   const before = await getFolderId();
-  await writeJson(FILES.settings, { ...(await readJson<Settings>(FILES.settings)), folderId: id });
+  await setSetting(FOLDER_KEY, id);
   // A different club folder: the old scan describes another tree, so nothing may point into it.
-  if (before !== id) await withScanLock(() => rm(FILES.scan, { force: true }));
+  if (before !== id) await clearScan();
 }
 
 // ------------------------------------------------------------ OAuth setup
@@ -391,11 +420,27 @@ async function saveToken(secret: TokenSecret, account: string | null, club: bool
     tag: cipher.getAuthTag().toString("base64"),
     data: data.toString("base64"),
   };
-  await writeJson(FILES.token, file);
+  await setSetting(TOKEN_KEY, JSON.stringify(file));
+}
+
+/** The stored connection record, still encrypted; null when none is stored or it can't be read. */
+async function readTokenFile(): Promise<TokenFile | null> {
+  const raw = await getSetting(TOKEN_KEY);
+  if (!raw) return null;
+  try {
+    const file = JSON.parse(raw) as TokenFile;
+    return file && file.v === 1 ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+async function forgetToken() {
+  await (await getDb()).query("DELETE FROM settings WHERE key = $1", [TOKEN_KEY]);
 }
 
 async function readToken(): Promise<(TokenSecret & { account: string | null; connectedAt: string }) | null> {
-  const file = await readJson<TokenFile>(FILES.token);
+  const file = await readTokenFile();
   if (!file) return null;
   try {
     const decipher = createDecipheriv("aes-256-gcm", tokenKey(), Buffer.from(file.iv, "base64"));
@@ -481,7 +526,7 @@ async function accessToken(): Promise<string> {
   });
   if (!ok) {
     if (json.error === "invalid_grant") {
-      await rm(FILES.token, { force: true });
+      await forgetToken();
       throw new DriveError("Google access was revoked or expired. Connect the account again.");
     }
     throw new DriveError("Could not refresh Google access. Try again, or reconnect Google Drive on the Setup page.");
@@ -560,8 +605,8 @@ export async function disconnect() {
     }).catch(() => undefined);
   }
   access = null;
-  await rm(FILES.token, { force: true });
-  await rm(FILES.scan, { force: true });
+  await forgetToken();
+  await clearScan();
 }
 
 // ------------------------------------------------------------------ scan
@@ -608,45 +653,6 @@ function toItem(f: ApiFile, parent: string): DriveItem {
     durationMs: f.videoMediaMetadata?.durationMillis ? Number(f.videoMediaMetadata.durationMillis) : null,
   };
 }
-
-// Writes to the scan file run one at a time, so an upload adding a file and a
-// full sync can't overwrite each other.
-let scanQueue: Promise<unknown> = Promise.resolve();
-function withScanLock<T>(task: () => Promise<T>): Promise<T> {
-  const run = scanQueue.then(task, task);
-  scanQueue = run.catch(() => undefined);
-  return run;
-}
-
-/**
- * Writes the scan to its own temporary file, then swaps it in, so a page
- * never reads half a file. Never writes the scan in place.
- */
-async function writeScan(data: DriveData) {
-  const dir = DIRS[FILES.scan];
-  await mkdir(dir, { recursive: true });
-  const temp = path.join(dir, `drive-scan.${randomBytes(8).toString("hex")}.tmp`);
-  await writeFile(/*turbopackIgnore: true*/ temp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-  try {
-    // Windows briefly refuses to replace a file another process is reading; try a few times.
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await rename(/*turbopackIgnore: true*/ temp, FILES.scan);
-        return;
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (attempt >= 5 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw e;
-        await new Promise((resolve) => setTimeout(resolve, 40 * attempt));
-      }
-    }
-  } catch (e) {
-    await rm(/*turbopackIgnore: true*/ temp, { force: true });
-    throw e;
-  }
-}
-
-/** IDs that addToScan added, with when, so a full sync that was already listing keeps them. */
-const recentlyAdded = new Map<string, number>();
 
 /**
  * Lists everything in the club folder, one depth level at a time: each
@@ -699,50 +705,52 @@ export async function scanDrive(): Promise<{ count: number; rootName: string }> 
     frontier = next;
   }
 
-  await withScanLock(async () => {
-    // The club folder changed while listing: this tree is no longer the club's.
-    if ((await getFolderId()) !== rootId) throw new Error("The club folder changed during the sync. Sync again.");
-    // Keep what uploads added while the listing ran; the listing may have passed their folder already.
-    const current = await readScanFile();
-    if (current) {
-      const listed = new Set(items.map((i) => i.id));
-      for (const item of current.items) {
-        if (item.id && !listed.has(item.id) && (recentlyAdded.get(item.id) ?? 0) >= startedAt) items.push(item);
-      }
-    }
-    items.sort((a, b) => a.path.localeCompare(b.path));
-    const data: DriveData = {
-      source: "live",
-      rootName: root.name,
-      asOf: new Date().toISOString(),
-      items,
-      memberAccounts: members.size,
-    };
-    await writeScan(data);
-  });
+  // The club folder changed while listing: this tree is no longer the club's.
+  if ((await getFolderId()) !== rootId) throw new Error("The club folder changed during the sync. Sync again.");
+  items.sort((a, b) => a.path.localeCompare(b.path));
+  const data: DriveData = {
+    source: "live",
+    rootName: root.name,
+    asOf: new Date().toISOString(),
+    items,
+    memberAccounts: members.size,
+  };
+  const packed = (await gzipAsync(Buffer.from(JSON.stringify(data), "utf8"))).toString("base64");
+  await (await getDb()).batch([
+    {
+      text: `INSERT INTO drive_scan (id, version, folder_id, synced_at, data) VALUES (1, 1, $1, $2, $3)
+             ON CONFLICT (id) DO UPDATE SET version = drive_scan.version + 1, folder_id = excluded.folder_id,
+               synced_at = excluded.synced_at, data = excluded.data`,
+      params: [rootId, data.asOf, packed],
+    },
+    // What the portal added before this listing began is in the listing now, or gone from Drive.
+    // Anything added while it ran stays: the listing may have passed its folder already.
+    { text: "DELETE FROM drive_added WHERE added_at < $1", params: [startedAt] },
+  ]);
+  memo = null;
   return { count: items.length, rootName: root.name };
 }
 
 /**
- * Adds items (a file just uploaded, a folder just made) to the live scan, so
- * pages show them at once without a full sync. Items already in the scan are
- * left alone. Returns false when there is no live scan to add to.
+ * Adds items (a file just uploaded, a folder just made) to the live list, so
+ * pages show them at once without a full sync. Items already there are left
+ * alone. Returns false when there is no live scan to add to.
  */
 export async function addToScan(items: DriveItem[]): Promise<boolean> {
-  return withScanLock(async () => {
-    const data = await readScanFile();
-    if (!data) return false;
-    const known = new Set(data.items.map((i) => i.id));
-    const fresh = items.filter((i) => i.id && !known.has(i.id));
-    if (fresh.length === 0) return true;
-    data.items.push(...fresh);
-    data.items.sort((a, b) => a.path.localeCompare(b.path));
-    await writeScan(data);
-    const at = Date.now();
-    for (const [id, when] of recentlyAdded) if (at - when > 60 * 60 * 1000) recentlyAdded.delete(id);
-    for (const item of fresh) recentlyAdded.set(item.id!, at);
-    return true;
-  });
+  const d = await getDb();
+  const [scan] = await d.query<{ id: number }>("SELECT id FROM drive_scan WHERE id = 1");
+  if (!scan) return false;
+  const fresh = items.filter((i) => i.id);
+  if (fresh.length === 0) return true;
+  const at = Date.now();
+  await d.batch(
+    fresh.map((item) => ({
+      text: "INSERT INTO drive_added (file_id, item, added_at) VALUES ($1, $2, $3) ON CONFLICT (file_id) DO NOTHING",
+      params: [item.id, JSON.stringify(item), at],
+    })),
+  );
+  memo = null;
+  return true;
 }
 
 // ----------------------------------------------------------------- writes
@@ -877,7 +885,7 @@ export async function getStatus(): Promise<ConnectionStatus> {
   const [folderId, data, tokenFile, access] = await Promise.all([
     getFolderId(),
     loadDriveData(),
-    readJson<TokenFile>(FILES.token),
+    readTokenFile(),
     driveAccess(),
   ]);
   return {

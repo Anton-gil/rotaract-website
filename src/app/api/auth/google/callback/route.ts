@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createSession, SESSION_COOKIE, sessionCookieOptions, siteOrigin } from "@/lib/auth";
 import { readSignInCookie, SIGNIN_COOKIE, SIGNIN_COOKIE_PATH, verifyGoogleSignIn } from "@/lib/google-signin";
-import { findForSignIn, linkGoogle, recordSignIn } from "@/lib/people";
+import { clearOwnPassword, findForSignIn, linkGoogle, recordSignIn } from "@/lib/people";
 
 /** Google sends the person back here after they pick an account. */
 export async function GET(request: NextRequest) {
@@ -39,8 +39,13 @@ export async function GET(request: NextRequest) {
     return fail("google-mismatch");
   }
 
+  // "Forgot your password?": Google has just confirmed it is them, so the old one goes
+  // (and every other session with it) and /welcome asks for a new one.
+  const reset = saved.reset && !person.needsPassword;
+  if (reset) await clearOwnPassword(person.id);
+
   const session = await createSession(person.id);
   await recordSignIn(person.id, "google");
-  // Whichever way someone signs in first, they choose their own password before anything else.
-  return go(person.mustChangePassword ? "/welcome" : next, session);
+  // The first Google sign-in is followed by choosing a password, before anything else.
+  return go(person.needsPassword || reset ? "/welcome" : next, session);
 }

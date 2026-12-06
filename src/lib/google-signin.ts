@@ -37,8 +37,12 @@ export function signInCookieOptions() {
 
 const random = (bytes: number) => randomBytes(bytes).toString("base64url");
 
-/** The Google consent URL, and the cookie value to keep until Google sends the person back. */
-export function createSignInRequest(next: string): { url: string; cookie: string } {
+/**
+ * The Google consent URL, and the cookie value to keep until Google sends the
+ * person back. `reset` is "Forgot your password?": once Google confirms who
+ * it is, their password is cleared and they choose a new one.
+ */
+export function createSignInRequest(next: string, reset = false): { url: string; cookie: string } {
   const cfg = googleConfig();
   const state = random(16);
   const verifier = random(32);
@@ -57,15 +61,17 @@ export function createSignInRequest(next: string): { url: string; cookie: string
     // Only narrows Google's account picker; the domain is checked again on the way back.
     hd: CLUB.emailDomain,
   }).toString();
-  const cookie = [state, verifier, nonce, Buffer.from(safeNext(next)).toString("base64url")].join(".");
+  const cookie = [state, verifier, nonce, Buffer.from(safeNext(next)).toString("base64url"), reset ? "1" : "0"].join(".");
   return { url: url.toString(), cookie };
 }
 
-export function readSignInCookie(value: string | undefined): { state: string; verifier: string; nonce: string; next: string } | null {
+export function readSignInCookie(
+  value: string | undefined,
+): { state: string; verifier: string; nonce: string; next: string; reset: boolean } | null {
   const parts = (value ?? "").split(".");
-  if (parts.length !== 4 || parts.slice(0, 3).some((p) => !p)) return null;
-  const [state, verifier, nonce, next] = parts;
-  return { state, verifier, nonce, next: safeNext(Buffer.from(next, "base64url").toString("utf8")) };
+  if (parts.length !== 5 || parts.slice(0, 3).some((p) => !p)) return null;
+  const [state, verifier, nonce, next, reset] = parts;
+  return { state, verifier, nonce, next: safeNext(Buffer.from(next, "base64url").toString("utf8")), reset: reset === "1" };
 }
 
 export type GoogleIdentity = { email: string; sub: string; name: string | null };

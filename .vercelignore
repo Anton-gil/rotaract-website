@@ -1,0 +1,5 @@
+# Never upload these, even when deploying straight from this folder with the
+# Vercel CLI: data/ holds the people list, the local database and the Drive token.
+/data
+.env*
+!.env.example
