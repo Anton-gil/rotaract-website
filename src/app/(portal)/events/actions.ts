@@ -6,7 +6,7 @@ import { NotAllowedError, requirePermission, requireUser } from "@/lib/auth";
 import { canEditEvent, EventError, removeEvent, saveEvent, type EventDetails } from "@/lib/events";
 import { readDay, readId, readText, readTime, typed } from "@/lib/form-input";
 import { listPeople } from "@/lib/people";
-import { getPortal, type Portal } from "@/lib/portal";
+import { getPortal, type Portal, type PortalEvent } from "@/lib/portal";
 import {
   CHAIR_SEATS,
   NAME_MAX,
@@ -19,6 +19,29 @@ import {
 const RELOAD = "Something went wrong. Reload the page and try again.";
 /** Taken by the "New event" page's address. */
 const RESERVED = new Set(["new"]);
+/** Old names kept per event, besides those its Drive folders still use (those are always kept). */
+const ALIAS_MAX = 20;
+
+/**
+ * The old names to keep after `event` is renamed to `newName`. A name one of
+ * the event's Drive folders still goes by is never dropped, however often the
+ * event is renamed, or those folders would show up as an event of their own.
+ * Other old names are capped, keeping the latest.
+ */
+function keptAliases(event: PortalEvent, newName: string): string[] {
+  const next = normalize(newName);
+  const names = [...(event.record?.aliases ?? []), event.name];
+  const unique = names.filter(
+    (a, i) => normalize(a) !== next && names.findIndex((b) => normalize(b) === normalize(a)) === i,
+  );
+  const inUse = new Set(
+    [...DOC_TYPES.flatMap((d) => event.docs[d.key].folders), ...event.working].map((f) => normalize(f.name)),
+  );
+  const needed = unique.filter((a) => inUse.has(normalize(a)));
+  const spare = unique.filter((a) => !inUse.has(normalize(a)));
+  const room = ALIAS_MAX - needed.length;
+  return [...needed, ...(room > 0 ? spare.slice(-room) : [])];
+}
 
 function readValues(formData: FormData): EventFormValues {
   return {
@@ -134,10 +157,7 @@ export async function updateEventAction(slug: string, _prev: EventFormState, for
   const problem = nameProblem(portal, details.name, slug);
   if (problem) return { error: problem, values };
 
-  const aliases = [...(event.record?.aliases ?? [])];
-  const renamed = normalize(event.name) !== normalize(details.name);
-  if (renamed && !aliases.some((a) => normalize(a) === normalize(event.name))) aliases.push(event.name);
-  await saveEvent({ slug, details, aliases: aliases.slice(-20), create: false }, user.id);
+  await saveEvent({ slug, details, aliases: keptAliases(event, details.name), create: false }, user.id);
   redirect(`/events/${slug}`);
 }
 
