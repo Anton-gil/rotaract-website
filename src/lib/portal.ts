@@ -9,6 +9,7 @@ import {
   DOC_TYPES,
   EVENTS,
   NEWSLETTER_FOLDER,
+  REVIEWED_DOCS,
   WORKING_FOLDER,
   displayName,
   eventForArticle,
@@ -18,7 +19,7 @@ import {
 } from "@/config/club";
 import { requireUser } from "@/lib/auth";
 import { loadDriveData, type DriveData, type DriveItem } from "@/lib/drive";
-import { getEventSettings, type EventSettings } from "@/lib/event-settings";
+import { docKey, EMPTY_LAYER, getEventLayer, type EventLayer, type EventRecord } from "@/lib/events";
 import { listJoin } from "@/lib/format";
 
 export type DocSlot = { folders: DriveItem[]; files: DriveItem[] };
@@ -27,16 +28,29 @@ export type PortalEvent = {
   slug: string;
   name: string;
   tagline: string | null;
-  /** Documents this event needs: all six, minus any the config leaves out, minus Bills when marked "no bills". */
+  /** The details added on the site, or null for an event that is only on Drive. */
+  record: EventRecord | null;
+  /** The day of the event (yyyy-mm-dd), when someone has set it. */
+  date: string | null;
+  /** Documents the event would need without any marks made on the site: all six unless the config says otherwise. */
+  asked: DocType[];
+  /** Documents this event needs: `asked`, minus any marked "not needed", minus Bills when marked "no bills". */
   expects: DocType[];
   /** Marked on the site as having no bills. */
   noBills: boolean;
+  /** Marked "not needed" on the site (Bills use `noBills`). */
+  notNeeded: DocType[];
   /** Whether Bills would be needed without that mark (so the switch is worth showing). */
   billsAsked: boolean;
   docs: Record<DocType, DocSlot>;
   working: DriveItem[];
   articles: DriveItem[];
+  /** Filed: has files, and no approver has asked for changes since the last upload. */
   present: DocType[];
+  /** Filed through the portal since the last review, so an approver should look. Also in `present`. */
+  waiting: DocType[];
+  /** An approver asked for changes and nothing new has come since. Also in `missing`. */
+  changes: DocType[];
   missing: DocType[];
   complete: boolean;
   firstDate: string | null;
@@ -70,6 +84,10 @@ export type Album = {
 
 export type Portal = {
   data: DriveData;
+  /** What the site adds to the Drive's events: details, chairpersons, plans, reviews. */
+  layer: EventLayer;
+  /** The event a folder name belongs to, counting names given on the site. */
+  slugFor: (folderName: string) => string | null;
   events: PortalEvent[];
   attention: Attention[];
   albums: Album[];
@@ -103,9 +121,11 @@ export type Portal = {
 const isMedia = (i: DriveItem) => i.category === "image" || i.category === "video";
 const isFile = (i: DriveItem) => i.kind !== "folder";
 
-const NO_SETTINGS: EventSettings = { noBills: new Set() };
+/** The date an event sorts and files by: the date set on the site, else its earliest file. */
+export const eventWhen = (e: PortalEvent): string | null => e.date ?? e.firstDate;
 
-export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTINGS): Portal {
+export function buildPortal(data: DriveData, layer: EventLayer = EMPTY_LAYER): Portal {
+  const slugFor = (folderName: string) => eventSlugFor(folderName, layer.names);
   const folders = new Map<string, DriveItem>();
   const children = new Map<string, DriveItem[]>();
   for (const item of data.items) {
@@ -168,15 +188,21 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
   const eventFor = (slug: string, folderName: string) => {
     let e = events.get(slug);
     if (!e) {
-      const cfg = EVENTS[slug];
+      const cfg = Object.hasOwn(EVENTS, slug) ? EVENTS[slug] : undefined;
+      const record = layer.records.get(slug) ?? null;
       const asked: DocType[] = cfg?.expects ?? DOC_TYPES.map((d) => d.key);
-      const noBills = settings.noBills.has(slug);
+      const noBills = layer.noBills.has(slug);
+      const notNeeded = asked.filter((k) => k !== "bills" && layer.plans.get(docKey(slug, k))?.notNeeded);
       e = {
         slug,
-        name: cfg?.name ?? displayName(folderName),
-        tagline: cfg?.tagline ?? null,
-        expects: noBills ? asked.filter((k) => k !== "bills") : asked,
+        name: record?.name ?? cfg?.name ?? displayName(folderName),
+        tagline: record ? record.tagline : (cfg?.tagline ?? null),
+        record,
+        date: record?.date ?? null,
+        asked,
+        expects: asked.filter((k) => !(k === "bills" && noBills) && !notNeeded.includes(k)),
         noBills,
+        notNeeded,
         billsAsked: asked.includes("bills"),
         docs: Object.fromEntries(DOC_TYPES.map((d) => [d.key, { folders: [], files: [] }])) as unknown as Record<
           DocType,
@@ -185,6 +211,8 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
         working: [],
         articles: [],
         present: [],
+        waiting: [],
+        changes: [],
         missing: [],
         complete: false,
         firstDate: null,
@@ -203,7 +231,7 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
     if (!root) continue;
     for (const sub of children.get(root.path) ?? []) {
       if (sub.kind !== "folder") continue;
-      const slug = eventSlugFor(sub.name);
+      const slug = slugFor(sub.name);
       if (!slug) continue;
       const slot = eventFor(slug, sub.name).docs[dt.key];
       slot.folders.push(sub);
@@ -212,17 +240,29 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
   }
   const working = findFolder([WORKING_FOLDER]);
   for (const sub of working ? (children.get(working.path) ?? []) : []) {
-    const slug = sub.kind === "folder" ? eventSlugFor(sub.name) : null;
+    const slug = sub.kind === "folder" ? slugFor(sub.name) : null;
     if (slug) eventFor(slug, sub.name).working.push(...filesUnder(sub.path));
   }
+  // Events added on the site that have no folders yet.
+  for (const r of layer.records.values()) eventFor(r.slug, r.name);
   const newsletter = findFolder([NEWSLETTER_FOLDER]);
   for (const file of newsletter ? filesUnder(newsletter.path) : []) {
-    const slug = eventForArticle(file.name);
+    const slug = eventForArticle(file.name, layer.names);
     if (slug && events.has(slug)) events.get(slug)!.articles.push(file);
   }
 
   for (const e of events.values()) {
-    e.present = DOC_TYPES.map((d) => d.key).filter((k) => e.docs[k].files.length > 0);
+    const withFiles = DOC_TYPES.map((d) => d.key).filter((k) => e.docs[k].files.length > 0);
+    // Files already on Drive count as approved. A portal upload since the last
+    // review waits for an approver; a request for changes stands until one comes.
+    for (const k of withFiles) {
+      if (!REVIEWED_DOCS.includes(k) || !e.expects.includes(k)) continue;
+      const review = layer.reviews.get(docKey(e.slug, k));
+      const upload = layer.uploads.get(docKey(e.slug, k));
+      if (upload && (!review || upload > review.at)) e.waiting.push(k);
+      else if (review?.decision === "changes") e.changes.push(k);
+    }
+    e.present = withFiles.filter((k) => !e.changes.includes(k));
     e.missing = e.expects.filter((k) => !e.present.includes(k));
     e.complete = e.missing.length === 0;
     const all = [...DOC_TYPES.flatMap((d) => e.docs[d.key].files), ...e.working];
@@ -239,7 +279,7 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
     for (const slot of Object.values(e.docs)) slot.files.sort((a, b) => a.name.localeCompare(b.name));
   }
   const eventList = [...events.values()].sort(
-    (a, b) => (a.firstDate ?? "9999").localeCompare(b.firstDate ?? "9999") || a.name.localeCompare(b.name),
+    (a, b) => (eventWhen(a) ?? "9999").localeCompare(eventWhen(b) ?? "9999") || a.name.localeCompare(b.name),
   );
 
   // ---- health
@@ -263,14 +303,19 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
   );
   for (const e of byUrgency) {
     if (e.missing.length > 0) {
-      const emptyFolder = e.missing.filter((k) => e.docs[k].folders.length > 0);
+      const owed = e.missing.filter((k) => !e.changes.includes(k));
+      const emptyFolder = owed.filter((k) => e.docs[k].folders.length > 0);
       attention.push({
         key: `missing-${e.slug}`,
         severity: e.missing.includes("report") ? "high" : "medium",
         title: e.name,
-        detail:
-          `No ${listJoin(e.missing.map(label))} yet` +
-          (emptyFolder.length ? ` · ${listJoin(emptyFolder.map(label))} folder is empty` : ""),
+        detail: [
+          owed.length ? `No ${listJoin(owed.map(label))} yet` : null,
+          e.changes.length ? `Changes asked on the ${listJoin(e.changes.map(label))}` : null,
+          emptyFolder.length ? `${listJoin(emptyFolder.map(label))} folder is empty` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
         href: `/events/${e.slug}`,
       });
     }
@@ -323,11 +368,11 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
           path: folder.path,
           name:
             section === "Events" && folder === top
-              ? (events.get(eventSlugFor(top.name) ?? "")?.name ?? folder.name.trim())
+              ? (events.get(slugFor(top.name) ?? "")?.name ?? folder.name.trim())
               : folder.name.trim(),
           group: parentFolder && parentFolder !== root ? parentFolder.name.trim() : null,
           section,
-          eventSlug: section === "Events" ? eventSlugFor(top.name) : null,
+          eventSlug: section === "Events" ? slugFor(top.name) : null,
           media,
           images: media.filter((m) => m.category === "image").length,
           videos: media.filter((m) => m.category === "video").length,
@@ -366,24 +411,37 @@ export function buildPortal(data: DriveData, settings: EventSettings = NO_SETTIN
     .sort((a, b) => (b.modified ?? "").localeCompare(a.modified ?? ""))
     .slice(0, 8);
 
-  return { data, events: eventList, attention, albums, folders, children, stats, totals, health, storage, recent };
+  return {
+    data,
+    layer,
+    slugFor,
+    events: eventList,
+    attention,
+    albums,
+    folders,
+    children,
+    stats,
+    totals,
+    health,
+    storage,
+    recent,
+  };
 }
 
 const built = new WeakMap<DriveData, { key: string; portal: Portal }>();
 
 /**
  * The portal for this request, for a signed-in person only (others are sent
- * to /login). Rebuilt when the scan or snapshot file changes, or when an
- * event's "no bills" mark changes.
+ * to /login). Rebuilt when the scan or snapshot file changes, or when anything
+ * set on the site changes (event details, plans, reviews, uploads, "no bills").
  */
 export const getPortal = cache(async (): Promise<Portal> => {
   await connection();
   await requireUser();
-  const [data, settings] = await Promise.all([loadDriveData(), getEventSettings()]);
-  const key = [...settings.noBills].sort().join(",");
+  const [data, layer] = await Promise.all([loadDriveData(), getEventLayer()]);
   let entry = built.get(data);
-  if (!entry || entry.key !== key) {
-    entry = { key, portal: buildPortal(data, settings) };
+  if (!entry || entry.key !== layer.key) {
+    entry = { key: layer.key, portal: buildPortal(data, layer) };
     built.set(data, entry);
   }
   return entry.portal;

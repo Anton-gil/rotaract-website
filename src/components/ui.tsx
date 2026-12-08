@@ -15,7 +15,7 @@ import {
   Link as LinkIcon,
   Presentation,
 } from "lucide-react";
-import { DOC_TYPES, type DocType } from "@/config/club";
+import { DOC_TYPES, SDGS, type DocType } from "@/config/club";
 import type { Category, DriveItem, Ownership } from "@/lib/drive";
 import { formatBytes, formatDate, formatDuration } from "@/lib/format";
 
@@ -324,19 +324,30 @@ export const TEXT_LINK = "font-semibold text-gold-300 underline-offset-[3px] hov
 
 // ------------------------------------------------------------ document ticks
 
-export type DocState = "filed" | "missing" | "na";
+export type DocState = "filed" | "waiting" | "missing" | "na";
 
-export function docState(type: DocType, present: readonly DocType[], expects: readonly DocType[]): DocState {
-  if (present.includes(type)) return "filed";
+/** `waiting` lists filed documents that an approver hasn't looked at yet. */
+export function docState(
+  type: DocType,
+  present: readonly DocType[],
+  expects: readonly DocType[],
+  waiting: readonly DocType[] = [],
+): DocState {
+  if (present.includes(type)) return waiting.includes(type) ? "waiting" : "filed";
   return expects.includes(type) ? "missing" : "na";
 }
 
-const DOC_STATE_TEXT: Record<DocState, string> = { filed: "filed", missing: "missing", na: "not needed" };
+const DOC_STATE_TEXT: Record<DocState, string> = {
+  filed: "filed",
+  waiting: "waiting for review",
+  missing: "missing",
+  na: "not needed",
+};
 
 /**
- * One document's state. A document is either filed or it isn't:
- * filed = gold disc with a dark tick, missing = an empty flame ring,
- * not needed = a faint dash.
+ * One document's state. filed = gold disc with a dark tick; waiting for
+ * review = a gold ring with a gold dot; missing = an empty flame ring;
+ * not needed = a faint dashed ring.
  */
 export function DocMark({
   state,
@@ -358,6 +369,14 @@ export function DocMark({
       </svg>
     );
   }
+  if (state === "waiting") {
+    return (
+      <svg viewBox="0 0 20 20" className={`${box} shrink-0 text-gold-400`} {...a11y}>
+        <circle cx="10" cy="10" r="8.6" fill="none" stroke="currentColor" strokeWidth="1.8" />
+        <circle cx="10" cy="10" r="3" fill="currentColor" />
+      </svg>
+    );
+  }
   if (state === "missing") {
     return (
       <svg viewBox="0 0 20 20" className={`${box} shrink-0 text-flame-500`} {...a11y}>
@@ -376,18 +395,20 @@ export function DocMark({
 export function DocChecklist({
   present,
   expects,
+  waiting,
   columns = 2,
 }: {
   present: readonly DocType[];
   expects: readonly DocType[];
+  waiting?: readonly DocType[];
   columns?: 2 | 3 | 6;
 }) {
   const grid = { 2: "grid-cols-2", 3: "grid-cols-2 sm:grid-cols-3", 6: "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6" }[columns];
   return (
     <ul className={`grid ${grid} gap-x-4 gap-y-2`}>
       {DOC_TYPES.map((d) => {
-        const state = docState(d.key, present, expects);
-        const text = { filed: "text-fg", missing: "font-medium text-flame-400", na: "text-fg-faint" }[state];
+        const state = docState(d.key, present, expects, waiting);
+        const text = { filed: "text-fg", waiting: "text-fg", missing: "font-medium text-flame-400", na: "text-fg-faint" }[state];
         return (
           <li key={d.key} className={`flex items-center gap-2 text-sm ${text}`}>
             <DocMark state={state} size="sm" />
@@ -407,24 +428,23 @@ export function DocChecklist({
 export function DocStrip({
   present,
   expects,
+  waiting,
   size = "lg",
 }: {
   present: readonly DocType[];
   expects: readonly DocType[];
+  waiting?: readonly DocType[];
   size?: "lg" | "xl";
 }) {
+  const label = { filed: "text-fg-muted", waiting: "font-medium text-gold-300", missing: "font-medium text-flame-400", na: "text-fg-faint" };
   return (
     <ul className="grid grid-cols-6">
       {DOC_TYPES.map((d) => {
-        const state = docState(d.key, present, expects);
+        const state = docState(d.key, present, expects, waiting);
         return (
           <li key={d.key} className="flex min-w-0 flex-col items-center gap-1.5">
             <DocMark state={state} size={size} />
-            <span
-              className={`w-full truncate text-center text-[10.5px] tracking-tight sm:text-[11px] ${
-                state === "missing" ? "font-medium text-flame-400" : state === "filed" ? "text-fg-muted" : "text-fg-faint"
-              }`}
-            >
+            <span className={`w-full truncate text-center text-[10.5px] tracking-tight sm:text-[11px] ${label[state]}`}>
               {d.short}
             </span>
             <span className="sr-only">
@@ -484,6 +504,27 @@ export function EventStatus({ missing, onGold = false }: { missing: number; onGo
     <span className={`inline-flex items-center gap-1.5 text-sm font-semibold ${onGold ? "text-on-gold" : "text-flame-400"}`}>
       <span aria-hidden className="size-2 rounded-full bg-flame-600" />
       {missing} missing
+    </span>
+  );
+}
+
+/**
+ * A UN Sustainable Development Goal as its official coloured square with the
+ * goal's number, the way the SDG icons look. The UN colours appear nowhere
+ * else in the portal.
+ */
+export function SdgMark({ n, size = "md" }: { n: number; size?: "sm" | "md" }) {
+  const goal = SDGS.find((g) => g.n === n);
+  if (!goal) return null;
+  return (
+    <span
+      aria-hidden
+      style={{ backgroundColor: goal.color }}
+      className={`grid shrink-0 place-items-center rounded-lg font-display font-bold leading-none text-white ${
+        size === "sm" ? "size-8 text-base" : "size-11 text-xl"
+      }`}
+    >
+      {goal.n}
     </span>
   );
 }

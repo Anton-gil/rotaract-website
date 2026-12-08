@@ -52,6 +52,26 @@ export function describeActivity(a: Activity, nameOf: (email: string) => string)
       return `${who} marked ${eventName(d)} as having no bills`;
     case "event.bills-needed":
       return `${who} said ${eventName(d)} needs bills again`;
+    case "event.add":
+      return `${who} added the event ${d}`;
+    case "event.edit":
+      return `${who} edited ${d}`;
+    case "event.remove":
+      return `${who} removed the event ${d}`;
+    case "doc.plan":
+      return `${who} set who owes ${d}`;
+    case "review.approved":
+      return `${who} approved ${d}`;
+    case "review.changes":
+      return `${who} asked for changes to ${d}`;
+    case "task.add":
+      return `${who} added the task “${d}”`;
+    case "task.done":
+      return `${who} finished “${d}”`;
+    case "task.reopen":
+      return `${who} reopened “${d}”`;
+    case "task.remove":
+      return `${who} removed the task “${d}”`;
     case "upload":
       return d ? `${who} uploaded ${d}` : `${who} uploaded a document`;
     case "setup.connect":

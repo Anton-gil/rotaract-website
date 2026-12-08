@@ -15,9 +15,11 @@
  * Server only.
  */
 import { randomBytes } from "node:crypto";
-import { CLUB, DOC_TYPES, eventSlugFor, normalize, type DocType } from "@/config/club";
+import { CLUB, DOC_TYPES, normalize, type DocType } from "@/config/club";
 import { getCurrentUser, siteOrigin, type SessionUser } from "@/lib/auth";
 import { getDb, now } from "@/lib/db";
+import { loadEventLayer } from "@/lib/events";
+import { today } from "@/lib/format";
 import {
   addToScan,
   createFolder,
@@ -184,20 +186,15 @@ function extensionOf(name: string): string | null {
   return name.trim().match(/\.([a-z0-9]{1,8})$/i)?.[1].toLowerCase() ?? null;
 }
 
-/** Today in Chennai, as yyyy-mm-dd. */
-function today(): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(
-    new Date(),
-  );
-}
-
 /**
  * Drive names for a batch. Documents become "2026-11-02 Pattasu - Report.pdf"
- * ("… - Report 2.pdf" for the second in one go); photos and videos keep their
- * own names. A name already in the folder gets " (2)", " (3)" and so on.
+ * ("… - Report 2.pdf" for the second in one go), dated by the event date set
+ * on the site, else the event's earliest file, else today; photos and videos
+ * keep their own names. A name already in the folder gets " (2)", " (3)" and so on.
  */
 function nameFiles(files: Checked[], event: PortalEvent, type: DocType, label: string, taken: Set<string>): string[] {
-  const date = /^\d{4}-\d{2}-\d{2}/.test(event.firstDate ?? "") ? event.firstDate!.slice(0, 10) : today();
+  const when = event.date ?? event.firstDate ?? "";
+  const date = /^\d{4}-\d{2}-\d{2}/.test(when) ? when.slice(0, 10) : today();
   const titled = `${date} ${clip(cleanName(event.name), 80)} - ${label}`;
   const used = new Set(taken);
   return files.map((f, i) => {
@@ -292,12 +289,12 @@ async function findOrCreate(
 }
 
 /** A folder name that the portal will read back as this event. */
-function eventFolderName(event: PortalEvent): string {
+function eventFolderName(portal: Portal, event: PortalEvent): string {
   const candidates = [
     cleanName(event.name),
     ...DOC_TYPES.flatMap((d) => event.docs[d.key].folders.map((f) => cleanName(f.name))),
   ];
-  return clip(candidates.find((c) => c && eventSlugFor(c) === event.slug) ?? cleanName(event.name), 100);
+  return clip(candidates.find((c) => c && portal.slugFor(c) === event.slug) ?? cleanName(event.name), 100);
 }
 
 /**
@@ -322,9 +319,9 @@ async function resolveFolder(portal: Portal, event: PortalEvent, type: DocType):
   const target = await findOrCreate(
     portal,
     parent,
-    eventFolderName(event),
+    eventFolderName(portal, event),
     `event:${event.slug}`,
-    (f) => eventSlugFor(f.name) === event.slug,
+    (f) => portal.slugFor(f.name) === event.slug,
     seen,
   );
   await addToScan(seen);
@@ -418,9 +415,10 @@ export async function startUploads(user: SessionUser, input: StartInput): Promis
   const gate = await uploadGate();
   if (!gate.open) throw new UploadError(gate.reason, 409);
 
-  const portal = buildPortal(await loadDriveData());
+  const [data, layer] = await Promise.all([loadDriveData(), loadEventLayer()]);
+  const portal = buildPortal(data, layer);
   const event = portal.events.find((e) => e.slug === input.event);
-  if (!event) throw new UploadError("That event isn't in the club Drive.", 404);
+  if (!event) throw new UploadError("That event isn't in the portal any more. Reload the page.", 404);
   const label = DOC_TYPES.find((dt) => dt.key === input.type)!.label;
   const files = input.files.map((f) => checkFile(f, input.type));
 

@@ -8,11 +8,11 @@
 export const ROLES = {
   admin: { label: "System admin", note: "Everything, plus the Admin page: health checks, the full activity log and locked accounts" },
   president: { label: "President", note: "Everything, including people and setup" },
-  secretary: { label: "Secretary", note: "Sees everything and uploads documents" },
+  secretary: { label: "Secretary", note: "Uploads documents, adds and edits events, says who owes what by when" },
   treasurer: { label: "Treasurer", note: "Uploads documents and bills, decides when an event has no bills" },
   director: { label: "Director", note: "Sees everything and uploads documents" },
   ob: { label: "Office bearer", note: "Sees everything and uploads documents" },
-  faculty: { label: "Faculty coordinator", note: "Sees everything and uploads documents" },
+  faculty: { label: "Faculty coordinator", note: "Uploads documents, approves them or asks for changes" },
 } as const;
 
 export type Role = keyof typeof ROLES;
@@ -32,19 +32,26 @@ export type Permission =
   | "bills"
   /** upload reports, posters, attendance, feedback and photos */
   | "upload"
+  /**
+   * add events, edit any event, say who owes each document by when, add tasks.
+   * An event's chairpersons can do this for their own event without it.
+   */
+  | "events"
+  /** approve a filed document, or ask for changes */
+  | "review"
   /** the Admin page: health checks, the full activity log, unlocking accounts, signing everyone out */
   | "admin";
 
-const CLUB_LEAD: Permission[] = ["people", "setup", "bills", "upload"];
+const CLUB_LEAD: Permission[] = ["people", "setup", "bills", "upload", "events", "review"];
 
 const PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: [...CLUB_LEAD, "admin"],
   president: CLUB_LEAD,
   treasurer: ["bills", "upload"],
-  secretary: ["upload"],
+  secretary: ["upload", "events"],
   director: ["upload"],
   ob: ["upload"],
-  faculty: ["upload"],
+  faculty: ["upload", "review"],
 };
 
 export function can(role: Role, permission: Permission): boolean {

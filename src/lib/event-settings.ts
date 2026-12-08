@@ -1,22 +1,13 @@
 /**
- * Per-event choices made on the site, on top of what Drive shows. For now
- * just one: "No bills for this event", which takes Bills off the list of
- * documents that event needs.
+ * "No bills for this event", which takes Bills off the list of documents an
+ * event needs. The Treasurer decides it, so it has its own switch and table
+ * rather than the "not needed" mark of the other documents (lib/events.ts
+ * reads both into the event layer).
  *
  * Server only.
  */
 import { getDb, now } from "@/lib/db";
 import { displayName, logActivity } from "@/lib/people";
-
-export type EventSettings = {
-  /** Slugs of events marked "no bills". */
-  noBills: ReadonlySet<string>;
-};
-
-export async function getEventSettings(): Promise<EventSettings> {
-  const rows = await (await getDb()).query<{ slug: string }>("SELECT slug FROM event_settings WHERE no_bills");
-  return { noBills: new Set(rows.map((r) => r.slug)) };
-}
 
 /** Who marked this event as having no bills, and when; null when it isn't marked. */
 export async function noBillsMark(slug: string): Promise<{ by: string | null; at: string } | null> {

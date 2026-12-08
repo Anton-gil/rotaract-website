@@ -2,8 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { CLUB } from "@/config/club";
-import { getPortal, type PortalEvent } from "@/lib/portal";
-import { formatMonth, plural } from "@/lib/format";
+import { requireUser } from "@/lib/auth";
+import { eventWhen, getPortal, type PortalEvent } from "@/lib/portal";
+import { formatDate, formatMonth, plural } from "@/lib/format";
+import { can } from "@/lib/roles";
 import {
   ArrowIcon,
   cardClass,
@@ -11,6 +13,7 @@ import {
   DocStrip,
   EmptyState,
   EventStatus,
+  LinkButton,
   PageHeader,
   PillTabs,
   Scoreline,
@@ -42,12 +45,23 @@ export default function EventsPage(props: PageProps<"/events">) {
         eyebrow={`Academic year ${CLUB.year}`}
         title="Events"
         description="Every event this year, and whether its report, poster, attendance, feedback, photos and bills are on Drive."
+        actions={
+          <Suspense fallback={null}>
+            <NewEventButton />
+          </Suspense>
+        }
       />
       <Suspense fallback={<ListSkeleton />}>
         <EventList searchParams={props.searchParams} />
       </Suspense>
     </>
   );
+}
+
+/** For the President, the Secretary and the System admin. */
+async function NewEventButton() {
+  const user = await requireUser();
+  return can(user.role, "events") ? <LinkButton href="/events/new">New event</LinkButton> : null;
 }
 
 const STATUSES = [
@@ -58,8 +72,8 @@ const STATUSES = [
 
 type Status = (typeof STATUSES)[number]["key"];
 
-/** "2026-07" from the event's earliest file, or null when it has no files. */
-const monthOf = (e: PortalEvent) => e.firstDate?.slice(0, 7) ?? null;
+/** "2026-07" from the event date, else its earliest file; null when it has neither. */
+const monthOf = (e: PortalEvent) => eventWhen(e)?.slice(0, 7) ?? null;
 
 const hasStatus = (e: PortalEvent, status: Status) =>
   status === "all" || (status === "complete" ? e.complete : !e.complete);
@@ -220,7 +234,7 @@ function EventCard({ event: e }: { event: PortalEvent }) {
       className={`${cardClass()} flex min-w-0 flex-1 flex-col p-5 transition-colors hover:border-gold-400 sm:p-6`}
     >
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-fg-faint">{e.firstDate ? formatMonth(e.firstDate) : "No files yet"}</p>
+        <p className="text-xs text-fg-faint">{cardDate(e)}</p>
         <EventStatus missing={missing} />
       </div>
       <h2 className="mt-3 break-words font-display text-3xl font-bold uppercase leading-none text-fg">{e.name}</h2>
@@ -229,7 +243,7 @@ function EventCard({ event: e }: { event: PortalEvent }) {
       <div className="mt-auto pt-6">
         <Scoreline filed={filed} missing={missing} middle={<MonthSlot month={monthOf(e)} />} />
         <div className="mt-6">
-          <DocStrip present={e.present} expects={e.expects} />
+          <DocStrip present={e.present} expects={e.expects} waiting={e.waiting} />
         </div>
         <div className="mt-6 flex items-center gap-3 rounded-full bg-surface-2 py-1.5 pl-4 pr-1.5">
           <p
@@ -247,6 +261,13 @@ function EventCard({ event: e }: { event: PortalEvent }) {
       </div>
     </Link>
   );
+}
+
+/** "Event 07 · 12 Jul 2026", "Jul 2026" from the files, or "No date yet". */
+function cardDate(e: PortalEvent): string {
+  const number = e.record?.number ? `Event ${String(e.record.number).padStart(2, "0")}` : null;
+  const when = e.date ? formatDate(e.date) : e.firstDate ? formatMonth(e.firstDate) : "No date yet";
+  return [number, when].filter(Boolean).join(" · ");
 }
 
 /** The scoreline's middle slot, like a match clock: "JUL / 2026". */
@@ -270,7 +291,7 @@ function NoEvents({ status, month }: { status: Status; month: string | null }) {
       ? "An event counts as complete once every document it needs is on Drive."
       : status === "open"
         ? `Every event${where} has the documents it needs on Drive.`
-        : "Event folders on the club Drive show up here.";
+        : "Event folders on the club Drive, and events added here, show up on this page.";
   return (
     <EmptyState title={title}>
       <p>{text}</p>

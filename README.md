@@ -40,9 +40,11 @@ open links, preview photos and upload, follow
 - **Limits:** five wrong passwords lock that address for 15 minutes. A System
   admin can unlock it sooner on the Admin page.
 - **Roles:** System admin and President can do everything; only System admins
-  see the Admin page. The Treasurer can also upload bills and mark an event as
-  having no bills. Everyone else can see everything and upload the other
-  documents. The rules are in `src/lib/roles.ts`.
+  see the Admin page. The Secretary can also add and edit events. The
+  Treasurer can also upload bills and mark an event as having no bills. The
+  faculty coordinator can also approve documents or ask for changes. Everyone
+  else can see everything and upload the other documents. The rules are in
+  `src/lib/roles.ts`.
 - **Pinned admins:** addresses in the `ADMIN_EMAILS` setting are always System
   admins. The People page can't change their role, clear their password or
   remove them, so the maintainer can't be locked out.
@@ -74,28 +76,63 @@ For whoever maintains the portal (System admins only):
   **Reconnect with upload access** on Setup. Connect `rotaract@licet.ac.in` so
   uploaded files are owned by the club.
 
+## Events, who owes what, and review
+
+- **Adding an event:** **New event** on the Events page (President,
+  Secretary, System admin). Name, short description, number, avenue, date,
+  time, venue, up to three chairpersons and the SDGs. It gets its page at
+  once; its Drive folders are made when the first file is uploaded. Events
+  that already have Drive folders show up on their own as before, and
+  **Edit event** adds these details to them.
+- **Who can edit an event:** the President, the Secretary, System admins, and
+  that event's chairpersons.
+- **Renaming:** the old name is kept as an alias, so the event's Drive folders
+  still match it.
+- **Who owes a document, and by when:** by default the chairpersons owe every
+  document and the Treasurer owes the bills. Each document is due a set number
+  of days from the event date: poster 3 days before, photos 1 day after,
+  attendance and feedback 2 days after, report 3 days after, bills 7 days
+  after. **Assign** on a document card changes the person or the date, or
+  marks the document as not needed. The defaults only apply to events added
+  or edited on the site, so older Drive-only events don't fill anyone's list.
+- **Tasks:** one-off jobs on an event ("Book the hall"), each with a person and
+  a due date. Editors add and remove them; the editor or the person ticks
+  them off.
+- **Review:** when someone uploads a report, poster, attendance, feedback or
+  bills through the portal, the document waits for review (a gold ring). The
+  President or the faculty coordinator approves it (a gold tick) or asks for
+  changes with a note, which counts as missing again until a new file is
+  uploaded. Photos aren't reviewed. Files already on Drive before this count
+  as approved.
+- **Your work:** on the Overview, each person sees what they owe, what was
+  sent back to them, their tasks, and (for approvers) what is waiting for
+  review. Late items come first, in flame.
+
 ## Where things are
 
 | Path | What |
 |---|---|
 | `src/config/club.ts` | Club details, the six document types, event names and folder aliases |
-| `src/lib/sql.ts`, `src/lib/db.ts` | The portal's own data in Postgres: Neon online (`DATABASE_URL`), PGlite in `data/pglite` on this computer. People, sessions, settings, uploads, the Drive connection and list, the activity log |
+| `src/lib/sql.ts`, `src/lib/db.ts` | The portal's own data in Postgres: Neon online (`DATABASE_URL`), PGlite in `data/pglite` on this computer. People, sessions, settings, uploads, the Drive connection and list, the activity log, and the event tables (`events`, `event_chairs`, `event_docs`, `reviews`, `tasks`) |
 | `scripts/import-local.mjs` | `npm run db:import`: loads people and settings from `data/` into either database |
 | `src/lib/people.ts`, `auth.ts`, `password.ts`, `roles.ts`, `admins.ts` | Accounts, sessions, password hashing (scrypt), sign-in limits, permissions and the `ADMIN_EMAILS` pinned admins |
 | `src/lib/google-signin.ts` | "Continue with Google" (OpenID Connect, sign-in only; keeps no Google token) |
 | `src/lib/drive.ts` | Snapshot parser, Google OAuth for Drive, encrypted token store, Drive scan, and the two Drive writes (new folder, new file) |
 | `src/lib/health.ts`, `src/app/(portal)/admin/*` | The Admin page's health checks and actions |
 | `src/lib/uploads.ts`, `src/app/api/uploads/*`, `src/components/upload-button.tsx` | Uploads: file checks, naming, folders, and the browser side |
-| `src/lib/portal.ts` | Turns the Drive listing into events, gaps, Drive health and albums |
+| `src/lib/portal.ts` | Turns the Drive listing into events, gaps, Drive health and albums, with the event details, plans and reviews from the database laid over it |
+| `src/lib/events.ts`, `src/lib/work.ts` | Events added on the site, chairpersons, who owes each document, reviews and tasks; and each person's "Your work" list |
+| `src/app/(portal)/events/new`, `events/[slug]/edit`, `events/actions.ts`, `events/[slug]/actions.ts` | The event form, Assign, review buttons and tasks |
 | `src/app/(auth)/*` | Sign-in and first-password screens |
 | `src/app/(portal)/*` | Overview, events, library, media, people, account, setup, admin |
 | `src/proxy.ts` | Sends visitors without a session to the sign-in page |
 | `src/components/ui.tsx` | Shared design pieces, including the gold document ticks. The rules are in [docs/DESIGN.md](docs/DESIGN.md) |
 | `data/` | Local only and git-ignored: people list, local database, snapshot, and the older files `db:import` reads |
 
-New event folders in the Drive appear automatically. Add an entry in
-`src/config/club.ts` only to give an event a nicer name, merge folders that use
-different names, or change which documents it needs. To say an event had no
+New event folders in the Drive appear automatically. To give one a nicer
+name or a date, use **Edit event** on its page. Add an entry in
+`src/config/club.ts` only to merge folders that use different names, or to
+change which documents it needs. To say an event had no
 spending, use the "No bills for this event" switch on its Bills card.
 
 ## Privacy

@@ -17,7 +17,8 @@ and never invent product names or taglines (no "Torch", no "club desk").
 A document is either filed or not. Never show progress bars, rings or
 percentages for documents. Use the components in `src/components/ui.tsx`:
 
-- `DocMark`: filed is a gold disc with a dark tick, missing is an empty flame ring, and not needed is a faint dashed ring.
+- `DocMark`: filed is a gold disc with a dark tick, waiting for review is a thin gold ring with a gold centre dot, missing is an empty flame ring, and not needed is a faint dashed ring. A document an approver sent back counts as missing: it gets the flame ring and one line of flame text with the note.
+- Owed and late: one line of plain text under the document ("Asha · Due 18 Oct", "Asha · 3 days late"). Late is flame text; never a badge or a countdown bar.
 - `DocStrip`: the six documents as round marks with short names underneath, like a day picker. Use it in cards and headers.
 - `DocChecklist`: the six documents as a list.
 - `Scoreline`: filed against missing, set like a match score ("4 : 2"), with an optional middle slot for a date. These are counts, not progress.
@@ -48,6 +49,7 @@ The theme tokens are in `src/app/globals.css`.
 - **Gold** (`gold-400`, `gold-300` for text) is the accent: active states, filed ticks, the primary button and the one featured card.
 - **Flame** (`flame-400`/`flame-500` text, `flame-600` dots) means missing, owed or member-owned (a risk). The red "live" dot is `flame-600`.
 - **Navy** (`navy-300` text) means club-owned.
+- **SDG colours** are the one exception to "no rainbow": `SdgMark` draws each UN Sustainable Development Goal as a square in its official colour with its number, because people recognise the goals by those colours. Use them only through `SdgMark`, never for anything else. In the event form the goals not picked are greyed out.
 
 Keep one bright thing per area. Gold should feel special.
 
@@ -69,7 +71,7 @@ Keep one bright thing per area. Gold should feel special.
 
 - **Small tinted status tags** such as "No poster" or "Latest" chips. Status is a mark, a dot or coloured text. Pills are only for things you press (tabs, filters, buttons, nav).
 - **Pills inside pills, and count bubbles.**
-- **Rainbow colours, purple/blue gradients, or gradient text.** The only gradient is the maroon glow behind the top of the page.
+- **Rainbow colours, purple/blue gradients, or gradient text.** The only gradient is the maroon glow behind the top of the page. (SDG squares are the one allowed exception; see Colour.)
 - **Entrance animations, bouncing or pulsing,** except loading skeletons.
 - **Emoji, and hype copy** such as "All clear!" or "Unlock". Keep copy plain, specific and short, with real names and real counts.
 

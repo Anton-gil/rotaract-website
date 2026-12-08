@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { CLUB, DOC_TYPES, type DocType } from "@/config/club";
+import { requireUser } from "@/lib/auth";
+import { listTasks } from "@/lib/events";
+import { listPeople } from "@/lib/people";
 import { getPortal, type Attention, type Portal, type PortalEvent } from "@/lib/portal";
-import { formatBytes, formatMonth, formatNumber, listJoin, plural } from "@/lib/format";
+import { formatBytes, formatDate, formatMonth, formatNumber, listJoin, plural, today } from "@/lib/format";
+import { workFor, type WorkItem } from "@/lib/work";
 import {
   ArrowIcon,
   Card,
@@ -50,6 +54,10 @@ async function Overview() {
     );
   }
   const noReport = events.filter((e) => e.missing.includes("report"));
+  const user = await requireUser();
+  const [people, tasks] = await Promise.all([listPeople(), listTasks({ assigneeId: user.id, open: true })]);
+  const treasurers = people.filter((p) => p.active && p.role === "treasurer").map((p) => p.id);
+  const work = workFor(user, portal, tasks, treasurers, today());
 
   return (
     <div className="space-y-12 sm:space-y-14">
@@ -64,6 +72,8 @@ async function Overview() {
         <Featured portal={portal} noReport={noReport} />
         <EventsRow events={events} complete={totals.complete} />
       </div>
+
+      <YourWork items={work} />
 
       <Ledger events={events} />
 
@@ -254,6 +264,85 @@ function EventsRow({ events, complete }: { events: PortalEvent[]; complete: numb
   );
 }
 
+// ------------------------------------------------------------ your work
+
+const WORK_SHOWN = 6;
+
+/**
+ * What the signed-in person owes, has to fix or should review, most urgent
+ * first. Late items are in flame; documents to review get the gold ring.
+ */
+function YourWork({ items }: { items: WorkItem[] }) {
+  const shown = items.slice(0, WORK_SHOWN);
+  const rest = items.slice(WORK_SHOWN);
+  const late = items.filter((i) => i.late > 0).length;
+  return (
+    <Section
+      id="your-work"
+      title="Your work"
+      note={items.length === 0 ? undefined : late > 0 ? `${plural(items.length, "item")}, ${late} late` : plural(items.length, "item")}
+    >
+      {items.length === 0 ? (
+        <div className="flex items-center gap-3 rounded-2xl bg-surface-2 px-4 py-3.5">
+          <DocMark state="filed" size="md" />
+          <p className="min-w-0 text-sm text-fg-muted">
+            Nothing on your list. Documents and tasks given to you, and documents to review, show up here.
+          </p>
+        </div>
+      ) : (
+        <>
+          <ul className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+            {shown.map((i) => (
+              <WorkRow key={i.key} item={i} />
+            ))}
+          </ul>
+          {rest.length > 0 && (
+            <details className="group mt-2">
+              <summary className="cursor-pointer list-none px-1 py-3 text-sm [&::-webkit-details-marker]:hidden">
+                <span className={`${TEXT_LINK} group-open:hidden`}>Show {rest.length} more</span>
+                <span className={`${TEXT_LINK} hidden group-open:inline`}>Show fewer</span>
+              </summary>
+              <ul className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+                {rest.map((i) => (
+                  <WorkRow key={i.key} item={i} />
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
+      )}
+    </Section>
+  );
+}
+
+/** Like an attention row: a mark in a dark circle, the title, what's due, and a round open button over the whole row. */
+function WorkRow({ item }: { item: WorkItem }) {
+  const urgent = item.late > 0 || item.kind === "changes";
+  const mark =
+    item.kind === "review" ? (
+      <DocMark state="waiting" size="md" />
+    ) : item.kind === "task" && !urgent ? (
+      <span className="block size-5 rounded-full border-[1.5px] border-fg-faint" />
+    ) : (
+      <DocMark state="missing" size="md" />
+    );
+  const tone = urgent ? "font-medium text-flame-400" : item.kind === "review" ? "text-gold-300" : "text-fg-muted";
+  return (
+    <li className="relative flex min-w-0 items-center gap-3 rounded-2xl bg-surface-2 py-2.5 pl-2.5 pr-2.5 transition-colors hover:bg-surface-3">
+      <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-surface">
+        {mark}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-sm font-semibold text-fg">{item.title}</p>
+        <p className={`break-words text-xs leading-snug ${tone}`}>{item.detail}</p>
+      </div>
+      <IconButton href={item.href} label={`Open ${item.title}`} className="size-9 after:absolute after:inset-0 after:rounded-2xl">
+        <ArrowIcon />
+      </IconButton>
+    </li>
+  );
+}
+
 // ------------------------------------------------------------ ledger
 
 const TH = "border-b border-edge py-3 text-left text-xs font-medium text-fg-faint";
@@ -264,19 +353,20 @@ function compactCount(n: number): string {
 }
 
 function DocCell({ event, type, label }: { event: PortalEvent; type: DocType; label: string }) {
-  const state = docState(type, event.present, event.expects);
+  const state = docState(type, event.present, event.expects, event.waiting);
   const count = event.docs[type].files.length;
-  const name =
-    state === "filed"
-      ? `${label} filed${count > 1 ? `, ${plural(count, "file")}` : ""}`
-      : state === "missing"
-        ? `${label} missing`
-        : `${label} not needed`;
+  const files = count > 1 ? `, ${plural(count, "file")}` : "";
+  const name = {
+    filed: `${label} filed${files}`,
+    waiting: `${label} filed${files}, waiting for review`,
+    missing: event.changes.includes(type) ? `${label} sent back, changes asked` : `${label} missing`,
+    na: `${label} not needed`,
+  }[state];
   return (
     <td className={`${TD} px-3`}>
       <span className="inline-flex items-center gap-1.5">
         <DocMark state={state} size="md" label={name} />
-        {state === "filed" && count > 1 && (
+        {(state === "filed" || state === "waiting") && count > 1 && (
           <span aria-hidden className="tabular text-xs text-fg-faint">
             {compactCount(count)}
           </span>
@@ -325,7 +415,9 @@ function Ledger({ events }: { events: PortalEvent[] }) {
                       <span className="block font-display text-[17px] font-semibold leading-tight text-fg underline-offset-2 group-hover:text-gold-300 group-hover:underline">
                         {e.name}
                       </span>
-                      <span className="text-xs text-fg-faint">{e.firstDate ? formatMonth(e.firstDate) : "No files yet"}</span>
+                      <span className="text-xs text-fg-faint">
+                        {e.date ? formatDate(e.date) : e.firstDate ? formatMonth(e.firstDate) : "No date yet"}
+                      </span>
                     </Link>
                   </th>
                   {DOC_TYPES.map((d) => (
@@ -345,7 +437,10 @@ function Ledger({ events }: { events: PortalEvent[] }) {
           <DocMark state="filed" size="sm" /> Filed, with the number of files when there is more than one
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <DocMark state="missing" size="sm" /> Missing
+          <DocMark state="waiting" size="sm" /> Uploaded, waiting for review
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <DocMark state="missing" size="sm" /> Missing, or changes asked
         </span>
         <span className="inline-flex items-center gap-1.5">
           <DocMark state="na" size="sm" /> Not needed for that event

@@ -103,13 +103,9 @@ for (const [slug, cfg] of Object.entries(EVENTS)) {
 }
 const notEvents = new Set(NOT_EVENTS.map(normalize));
 
-/** Maps a folder name to an event slug, or null when the folder is not an event. */
-export function eventSlugFor(folderName: string): string | null {
-  const key = normalize(folderName);
-  if (!key || notEvents.has(key)) return null;
-  const known = aliasIndex.get(key);
-  if (known) return known;
-  return folderName
+/** "Thirai – BOLS" → "thirai-bols": the address part of an event's page. */
+export function slugify(name: string): string {
+  return name
     .trim()
     .toLowerCase()
     .replace(/['’]/g, "")
@@ -117,17 +113,83 @@ export function eventSlugFor(folderName: string): string | null {
     .replace(/^-|-$/g, "");
 }
 
+/**
+ * Maps a folder name to an event slug, or null when the folder is not an
+ * event. `extra` holds names of events added or renamed on the site
+ * (normalized name → slug); they win over the list above.
+ */
+export function eventSlugFor(folderName: string, extra?: ReadonlyMap<string, string>): string | null {
+  const key = normalize(folderName);
+  if (!key || notEvents.has(key)) return null;
+  return extra?.get(key) ?? aliasIndex.get(key) ?? (slugify(folderName) || null);
+}
+
 /** Finds the event a newsletter article is about, from its file name. */
-export function eventForArticle(fileName: string): string | null {
+export function eventForArticle(fileName: string, extra?: ReadonlyMap<string, string>): string | null {
   const key = normalize(fileName.replace(/\.[a-z0-9]+$/i, ""));
   let best: { slug: string; length: number } | null = null;
-  for (const [alias, slug] of aliasIndex) {
-    if (alias.length >= 5 && key.startsWith(alias) && (!best || alias.length > best.length)) {
-      best = { slug, length: alias.length };
+  for (const index of extra ? [aliasIndex, extra] : [aliasIndex]) {
+    for (const [alias, slug] of index) {
+      if (alias.length >= 5 && key.startsWith(alias) && (!best || alias.length > best.length)) {
+        best = { slug, length: alias.length };
+      }
     }
   }
   return best?.slug ?? null;
 }
+
+// ------------------------------------------------------------ planning events
+
+/** The avenues of service an event can belong to. */
+export const AVENUES = [
+  { key: "club", label: "Club Service" },
+  { key: "community", label: "Community Service" },
+  { key: "professional", label: "Professional Development" },
+  { key: "international", label: "International Service" },
+  { key: "other", label: "Other" },
+] as const;
+
+export type Avenue = (typeof AVENUES)[number]["key"];
+
+/**
+ * The UN Sustainable Development Goals, with the official colour of each
+ * goal's square. Reports put the chosen goals' icons on the cover.
+ */
+export const SDGS = [
+  { n: 1, name: "No Poverty", color: "#E5243B" },
+  { n: 2, name: "Zero Hunger", color: "#DDA63A" },
+  { n: 3, name: "Good Health and Well-being", color: "#4C9F38" },
+  { n: 4, name: "Quality Education", color: "#C5192D" },
+  { n: 5, name: "Gender Equality", color: "#FF3A21" },
+  { n: 6, name: "Clean Water and Sanitation", color: "#26BDE2" },
+  { n: 7, name: "Affordable and Clean Energy", color: "#FCC30B" },
+  { n: 8, name: "Decent Work and Economic Growth", color: "#A21942" },
+  { n: 9, name: "Industry, Innovation and Infrastructure", color: "#FD6925" },
+  { n: 10, name: "Reduced Inequalities", color: "#DD1367" },
+  { n: 11, name: "Sustainable Cities and Communities", color: "#FD9D24" },
+  { n: 12, name: "Responsible Consumption and Production", color: "#BF8B2E" },
+  { n: 13, name: "Climate Action", color: "#3F7E44" },
+  { n: 14, name: "Life Below Water", color: "#0A97D9" },
+  { n: 15, name: "Life on Land", color: "#56C02B" },
+  { n: 16, name: "Peace, Justice and Strong Institutions", color: "#00689D" },
+  { n: 17, name: "Partnerships for the Goals", color: "#19486A" },
+] as const;
+
+/**
+ * When each document is due, in days after the event date (negative is
+ * before it). Used when nobody has set a due date by hand.
+ */
+export const DUE_OFFSETS: Record<DocType, number> = {
+  poster: -3,
+  photos: 1,
+  attendance: 2,
+  feedback: 2,
+  report: 3,
+  bills: 7,
+};
+
+/** Documents an approver checks after they're uploaded. Photos are filed without review. */
+export const REVIEWED_DOCS: readonly DocType[] = ["report", "poster", "attendance", "feedback", "bills"];
 
 /** Title-cases a folder name for events that have no entry above. */
 export function displayName(folderName: string): string {
