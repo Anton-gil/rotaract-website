@@ -14,7 +14,19 @@ import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type Color, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import { parseBody, plainText, type Block, type Run } from "./markdown.ts";
 
-export type ReportSection = { title: string; body: string };
+export type ReportSection = {
+  title: string;
+  /** Markdown, or blocks from the editor. */
+  body: string | Block[];
+  /** Start the section on a new page. */
+  newPage?: boolean;
+};
+
+/** Filled in while the report is built. */
+export type ReportLayout = {
+  /** The page each section starts on (1 is the cover), or null for a section left out. */
+  sectionPages: (number | null)[];
+};
 
 export type ReportInput = {
   title: string;
@@ -92,8 +104,8 @@ type Line = { words: Word[]; width: number; last: boolean };
 const own = (bytes: Uint8Array) =>
   bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : new Uint8Array(bytes);
 
-/** Builds the report. Returns the PDF's bytes. */
-export async function buildReport(input: ReportInput, assets: ReportAssets): Promise<Uint8Array> {
+/** Builds the report. Returns the PDF's bytes; `layout`, if given, says where things went. */
+export async function buildReport(input: ReportInput, assets: ReportAssets, layout?: ReportLayout): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
   const fonts = Object.fromEntries(
@@ -142,8 +154,9 @@ export async function buildReport(input: ReportInput, assets: ReportAssets): Pro
       ),
     );
   }
-  for (const section of input.sections) {
-    const body = parseBody(section.body);
+  if (layout) layout.sectionPages = input.sections.map(() => null);
+  for (const [index, section] of input.sections.entries()) {
+    const body = typeof section.body === "string" ? parseBody(section.body) : section.body;
     const numberIndent = listIndent(body, fonts.regular);
     const content: Laid[] = [];
     for (const b of body) {
@@ -159,10 +172,12 @@ export async function buildReport(input: ReportInput, assets: ReportAssets): Pro
     }
     // A section with nothing printable (empty, or only characters the font can't draw) is left out.
     const printed = content.filter((c) => c.lines > 0);
-    if (!printed.some((c) => !c.keepWithNext)) continue;
+    if (printed.length === 0) continue;
     const title = withoutColon(keep(plainText(section.title)).trim());
-    blocks.push(title ? heading(title, fonts, width) : gap(16));
-    blocks.push(...printed);
+    const first = title ? heading(title, fonts, width) : gap(16);
+    first.breakBefore = section.newPage === true;
+    if (layout) first.onPlace = (page) => (layout.sectionPages[index] = page);
+    blocks.push(first, ...printed);
   }
   const flow = startFlow(doc, (page) => page.drawPage(pageTemplate, { x: 0, y: 0, width: W, height: H }), W, H);
   flowBlocks(flow, blocks);
@@ -292,21 +307,36 @@ type Laid = {
   after: number;
   /** Headings: keep with the start of what follows. */
   keepWithNext: boolean;
+  /** Start on a new page. */
+  breakBefore?: boolean;
+  /** Told the page number (1 is the cover) where the block starts. */
+  onPlace?: (page: number) => void;
   /** Draws line `i` with the top of its line box at `top` (points from the page top). */
   draw: (page: PDFPage, i: number, top: number) => void;
 };
 
-type Flow = { page: PDFPage; y: number; top: number; bottom: number; newPage: () => void; atTop: () => boolean };
+type Flow = {
+  page: PDFPage;
+  /** The page's number in the PDF; the cover is 1. */
+  number: number;
+  y: number;
+  top: number;
+  bottom: number;
+  newPage: () => void;
+  atTop: () => boolean;
+};
 
 /** Pages are added as the text needs them, so a report with nothing to say has only its cover. */
 function startFlow(doc: PDFDocument, background: (page: PDFPage) => void, W: number, H: number): Flow {
   const flow: Flow = {
     page: null as unknown as PDFPage,
+    number: 0,
     y: CONTENT.top,
     top: CONTENT.top,
     bottom: H - CONTENT.bottomMargin,
     newPage() {
       flow.page = doc.addPage([W, H]);
+      flow.number = doc.getPageCount();
       background(flow.page);
       flow.y = flow.top;
     },
@@ -319,6 +349,7 @@ function flowBlocks(flow: Flow, blocks: Laid[]) {
   if (blocks.length === 0) return;
   flow.newPage();
   blocks.forEach((block, b) => {
+    if (block.breakBefore && !flow.atTop()) flow.newPage();
     if (block.keepWithNext && !flow.atTop()) {
       // The heading, any headings right after it, and the start of the text they introduce:
       // all of a short block (up to three lines, which can't be split), else its first two lines.
@@ -341,6 +372,7 @@ function flowBlocks(flow: Flow, blocks: Laid[]) {
 /** Puts a block's lines on the page, moving on to new pages as needed. No single first or last line is left alone. */
 function placeLines(flow: Flow, block: Laid) {
   if (!flow.atTop()) flow.y += block.before;
+  if (block.lines === 0) block.onPlace?.(flow.number);
   let i = 0;
   while (i < block.lines) {
     let fit = Math.floor((flow.bottom - flow.y + 0.01) / block.lead);
@@ -360,6 +392,7 @@ function placeLines(flow: Flow, block: Laid) {
     } else {
       fit = remaining;
     }
+    if (i === 0) block.onPlace?.(flow.number);
     for (let k = 0; k < fit; k++) {
       block.draw(flow.page, i + k, flow.y);
       flow.y += block.lead;
@@ -392,9 +425,13 @@ function heading(title: string, fonts: Fonts, width: number): Laid {
   };
 }
 
-/** Space before a section without a title, so it doesn't run on from the one above. */
+/**
+ * Space before a section without a title, so it doesn't run on from the one
+ * above. Kept with what follows, like a heading, so it moves to the next page
+ * with the section's first lines.
+ */
 function gap(points: number): Laid {
-  return { lines: 0, lead: 0, before: points, after: 0, keepWithNext: false, draw: () => {} };
+  return { lines: 0, lead: 0, before: points, after: 0, keepWithNext: true, draw: () => {} };
 }
 
 function subheading(text: string, fonts: Fonts, width: number): Laid {
@@ -471,9 +508,9 @@ function textBlock(
  * Letters Poppins has that pdf-lib can't set: Devanagari needs shaping (and
  * makes fontkit throw), and joiners and variation selectors would leave gaps.
  */
-const UNSET = /[ऀ-ॿ᳐-᳿꣠-ꣿ​-‏⁠︀-️﻿]/u;
+const UNSET = /[\u0900-\u097f\u1cd0-\u1cff\ua8e0-\ua8ff\u200b-\u200f\u2060\ufe00-\ufe0f\ufeff]/u;
 /** Arrows, which Poppins lacks, print as a dash: "Registration → Inauguration". */
-const ARROW = /[←-⇿⟵-⟿➔-➿⬅-⬍]/u;
+const ARROW = /[\u2190-\u21ff\u27f5-\u27ff\u2794-\u27bf\u2b05-\u2b0d]/u;
 /** Marks a dropped character while the text is cleaned up. */
 const DROPPED = "\u0000";
 

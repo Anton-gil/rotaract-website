@@ -1,169 +1,226 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { FontKey, ReportInput } from "@/lib/report/pdf";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import type { FontKey, ReportInput, ReportLayout } from "@/lib/report/pdf";
 import { BUTTON_BASE, BUTTON_STYLES, Card, Skeleton } from "@/components/ui";
 import { formatBytes } from "@/lib/format";
 
-type Result = { input: ReportInput; attempt: number } & ({ ok: true; url: string; size: number } | { ok: false });
+type Built = { url: string; size: number; pages: (number | null)[]; input: ReportInput };
 
 /**
- * The report PDF, built in the browser on the club's template. pdf-lib loads
- * only here, on demand, so it stays out of the portal's main bundle. Below md
- * there is no inline preview (phone browsers can't show a PDF in a page): the
- * buttons open it in the phone's PDF viewer instead.
+ * The report as a PDF, built in the browser on the club's template. On md and
+ * wider it shows in the page and rebuilds a moment after each change; phones
+ * can't show a PDF inside a page, so there it's made when asked for and opens
+ * in the phone's PDF viewer. pdf-lib loads only here, on demand.
  */
-export function ReportPreview({ input, fileName, children }: { input: ReportInput; fileName: string; children?: ReactNode }) {
-  const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<Result | null>(null);
-  const wide = useWide();
+export function ReportPreview({
+  input,
+  fileName,
+  focus = null,
+  delay = 700,
+  tall = false,
+}: {
+  input: ReportInput;
+  fileName: string;
+  /** The section to open the PDF at, by its place in `input.sections`. */
+  focus?: number | null;
+  /** How long after the last change to rebuild. */
+  delay?: number;
+  /** Fill the screen's height (the editor's side column). */
+  tall?: boolean;
+}) {
+  const wide = useMedia(WIDE);
+  const [built, setBuilt] = useState<Built | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const latest = useRef(input);
+  const running = useRef(false);
+  const again = useRef(false);
+  const url = useRef<string | null>(null);
+  const first = useRef(true);
 
   useEffect(() => {
-    let live = true;
-    let url: string | null = null;
-    buildPdf(input).then(
-      (bytes) => {
-        if (!live) return;
-        // pdf-lib's bytes sit on a plain ArrayBuffer.
-        url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" }));
-        setResult({ input, attempt, ok: true, url, size: bytes.byteLength });
-      },
-      (error: unknown) => {
-        if (!live) return;
-        console.error("Building the report failed:", error);
-        setResult({ input, attempt, ok: false });
-      },
-    );
-    return () => {
-      live = false;
-      if (url) URL.revokeObjectURL(url);
-    };
-  }, [input, attempt]);
+    latest.current = input;
+  });
 
-  // A result for older input, or from before "Try again", counts as still building.
-  const current = result && result.input === input && result.attempt === attempt ? result : null;
+  /** Builds from the latest input; a request during a build runs once it finishes. */
+  const make = useCallback(async () => {
+    if (running.current) {
+      again.current = true;
+      return;
+    }
+    running.current = true;
+    setBusy(true);
+    try {
+      do {
+        again.current = false;
+        const from = latest.current;
+        const result = await buildPdf(from);
+        const next = URL.createObjectURL(new Blob([result.bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" }));
+        if (url.current) URL.revokeObjectURL(url.current);
+        url.current = next;
+        setBuilt({ url: next, size: result.bytes.byteLength, pages: result.sectionPages, input: from });
+        setFailed(false);
+      } while (again.current);
+    } catch (error) {
+      console.error("Building the report failed:", error);
+      setFailed(true);
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }, []);
 
-  if (!current) return <PreviewSkeleton>{children}</PreviewSkeleton>;
+  // Wide screens: build straight away, then a moment after each change.
+  useEffect(() => {
+    if (!wide) return;
+    const t = setTimeout(() => void make(), first.current ? 0 : delay);
+    first.current = false;
+    return () => clearTimeout(t);
+  }, [input, wide, delay, make]);
 
-  if (!current.ok) {
-    return (
-      <Layout side={children} onPhones>
-        <Card className="p-5 sm:p-6">
-          <p className="text-sm font-medium text-fg">The report couldn&rsquo;t be built.</p>
-          <p className="mt-1 text-sm text-fg-muted">Check your connection, then try again.</p>
+  useEffect(
+    () => () => {
+      if (url.current) URL.revokeObjectURL(url.current);
+    },
+    [],
+  );
+
+  const stale = built !== null && built.input !== input;
+  const page = built && focus !== null ? (built.pages[focus] ?? null) : null;
+
+  const fileCard = (
+    <Card className="p-5 sm:p-6">
+      <p className="break-words text-sm font-medium text-fg">{fileName}</p>
+      <p aria-live="polite" className="mt-0.5 text-xs text-fg-faint">
+        {failed
+          ? null
+          : busy
+            ? "Making the PDF…"
+            : built
+              ? `PDF · ${formatBytes(built.size)}${stale && !wide ? " · changed since" : ""}`
+              : wide
+                ? "Making the PDF…"
+                : "Phones can't show a PDF inside the page. Make it, then open it in your phone's PDF viewer."}
+      </p>
+      {failed && (
+        <p className="mt-2 flex items-start gap-2 text-sm font-medium text-flame-400">
+          <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-flame-600" />
+          The PDF couldn&rsquo;t be made. Check your connection, then try again.
+        </p>
+      )}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(!wide || failed) && (!built || stale || failed) && (
           <button
             type="button"
-            onClick={() => setAttempt((a) => a + 1)}
-            className={`${BUTTON_BASE} ${BUTTON_STYLES.primary} mt-4`}
+            disabled={busy}
+            onClick={() => void make()}
+            className={`${BUTTON_BASE} ${BUTTON_STYLES.primary} disabled:opacity-60`}
           >
-            Try again
+            {failed ? "Try again" : built ? "Make it again" : "Make the PDF"}
           </button>
-        </Card>
-      </Layout>
-    );
-  }
+        )}
+        {built && !failed && (
+          <>
+            <a
+              href={built.url}
+              download={fileName}
+              className={`${BUTTON_BASE} ${wide || !stale ? BUTTON_STYLES.primary : BUTTON_STYLES.secondary}`}
+            >
+              Download PDF
+            </a>
+            <a href={built.url} target="_blank" rel="noopener" className={`${BUTTON_BASE} ${BUTTON_STYLES.secondary}`}>
+              Open in new tab
+            </a>
+          </>
+        )}
+      </div>
+    </Card>
+  );
 
+  if (!wide) return fileCard;
   return (
-    <Layout
-      side={
-        <>
-          <Card className="p-5 sm:p-6">
-            <p className="break-words text-sm font-medium text-fg">{fileName}</p>
-            <p className="mt-0.5 text-xs text-fg-faint">PDF · {formatBytes(current.size)}</p>
-            <p className="mt-3 text-sm text-fg-muted md:hidden">
-              Phones can&rsquo;t show a PDF inside the page. Open it to see it in your phone&rsquo;s PDF viewer.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <a href={current.url} download={fileName} className={`${BUTTON_BASE} ${BUTTON_STYLES.primary}`}>
-                Download PDF
-              </a>
-              <a href={current.url} target="_blank" rel="noopener" className={`${BUTTON_BASE} ${BUTTON_STYLES.secondary}`}>
-                Open in new tab
-              </a>
-            </div>
-          </Card>
-          {children}
-        </>
-      }
-    >
-      {wide && (
+    <div className="space-y-4">
+      {built ? (
         <Card className="overflow-hidden p-2">
           <iframe
-            title={`${input.title} report preview`}
-            src={current.url}
-            className="block h-[80vh] min-h-96 w-full rounded-2xl bg-white"
+            title={`${input.title} report`}
+            // Open at the page being worked on, page width, without the viewer's thumbnails.
+            src={`${built.url}#${page ? `page=${page}&` : ""}view=FitH&navpanes=0`}
+            className={`block w-full rounded-2xl bg-white ${tall ? "h-[calc(100dvh-14rem)] min-h-96" : "h-[80vh] min-h-96"}`}
           />
         </Card>
+      ) : (
+        <Skeleton className={`${tall ? "h-[calc(100dvh-14rem)]" : "h-[80vh]"} min-h-96 rounded-[var(--radius-card)]`} />
       )}
-    </Layout>
+      {fileCard}
+    </div>
   );
 }
 
-/** While the PDF builds: a block the size of the preview (md and up), and the side panel's shape. */
+/** The preview's shape while the page loads. */
 export function PreviewSkeleton({ children }: { children?: ReactNode }) {
   return (
-    <Layout
-      busy
-      side={
-        <>
-          <Card className="p-5 sm:p-6">
-            <span className="sr-only">Building the report</span>
-            <Skeleton className="h-4 w-48 max-w-full rounded-full" />
-            <Skeleton className="mt-2 h-3 w-20 rounded-full" />
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Skeleton className="h-10 w-36 rounded-full" />
-              <Skeleton className="h-10 w-36 rounded-full" />
-            </div>
-          </Card>
-          {children}
-        </>
-      }
-    >
-      <Skeleton className="h-[80vh] min-h-96 rounded-[var(--radius-card)]" />
-    </Layout>
-  );
-}
-
-/**
- * The main block beside the panel on large screens, above it on tablets. On
- * phones the main block shows only when `onPhones` (the error message).
- */
-function Layout({
-  children,
-  side,
-  busy = false,
-  onPhones = false,
-}: {
-  children: ReactNode;
-  side: ReactNode;
-  busy?: boolean;
-  onPhones?: boolean;
-}) {
-  return (
-    <div aria-busy={busy || undefined} className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:items-start">
-      {children && <div className={onPhones ? "min-w-0" : "hidden min-w-0 md:block"}>{children}</div>}
-      <div className="min-w-0 space-y-4">{side}</div>
+    <div aria-busy className="space-y-4">
+      <span className="sr-only">Loading the report</span>
+      <Skeleton className="hidden h-[80vh] min-h-96 rounded-[var(--radius-card)] md:block" />
+      <Card className="p-5 sm:p-6">
+        <Skeleton className="h-4 w-48 max-w-full rounded-full" />
+        <Skeleton className="mt-2 h-3 w-20 rounded-full" />
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Skeleton className="h-10 w-36 rounded-full" />
+          <Skeleton className="h-10 w-36 rounded-full" />
+        </div>
+      </Card>
+      {children}
     </div>
   );
 }
 
 // ------------------------------------------------------------ building
 
-/** Loads the PDF builder, the template, the six fonts and the event's SDG icons, and builds the report. */
-async function buildPdf(input: ReportInput): Promise<Uint8Array> {
+type Base = { template: Uint8Array; fonts: Record<FontKey, Uint8Array> };
+
+/** The template and fonts, fetched once per visit; a failed fetch is tried again next time. */
+let base: Promise<Base> | null = null;
+const icons = new Map<number, Promise<Uint8Array>>();
+
+function loadBase(files: Record<FontKey, string>): Promise<Base> {
+  if (!base) {
+    base = (async () => {
+      const keys = Object.keys(files) as FontKey[];
+      const [template, fonts] = await Promise.all([
+        fetchBytes("/report/template.pdf"),
+        Promise.all(keys.map(async (k) => [k, await fetchBytes(`/report/fonts/${files[k]}`)] as const)),
+      ]);
+      return { template, fonts: Object.fromEntries(fonts) as Record<FontKey, Uint8Array> };
+    })();
+    base.catch(() => (base = null));
+  }
+  return base;
+}
+
+function loadIcon(n: number, file: string): Promise<Uint8Array> {
+  let icon = icons.get(n);
+  if (!icon) {
+    icon = fetchBytes(`/report/sdg/${file}`);
+    icons.set(n, icon);
+    icon.catch(() => icons.delete(n));
+  }
+  return icon;
+}
+
+/** Builds the report's PDF, and says which page each section starts on. */
+async function buildPdf(input: ReportInput): Promise<{ bytes: Uint8Array; sectionPages: (number | null)[] }> {
   const { buildReport, FONT_FILES, sdgFile } = await import("@/lib/report/pdf");
-  const keys = Object.keys(FONT_FILES) as FontKey[];
   const goals = [...new Set(input.sdgs)].filter((n) => Number.isInteger(n) && n >= 1 && n <= 17);
-  const [template, fonts, icons] = await Promise.all([
-    fetchBytes("/report/template.pdf"),
-    Promise.all(keys.map(async (k) => [k, await fetchBytes(`/report/fonts/${FONT_FILES[k]}`)] as const)),
-    Promise.all(goals.map(async (n) => [n, await fetchBytes(`/report/sdg/${sdgFile(n)}`)] as const)),
+  const [{ template, fonts }, sdgIcons] = await Promise.all([
+    loadBase(FONT_FILES),
+    Promise.all(goals.map(async (n) => [n, await loadIcon(n, sdgFile(n))] as const)),
   ]);
-  return buildReport(input, {
-    template,
-    fonts: Object.fromEntries(fonts) as Record<FontKey, Uint8Array>,
-    sdgIcons: new Map(icons),
-  });
+  const layout: ReportLayout = { sectionPages: [] };
+  const bytes = await buildReport(input, { template, fonts, sdgIcons: new Map(sdgIcons) }, layout);
+  return { bytes, sectionPages: layout.sectionPages };
 }
 
 async function fetchBytes(path: string): Promise<Uint8Array> {
@@ -174,23 +231,22 @@ async function fetchBytes(path: string): Promise<Uint8Array> {
 
 // ------------------------------------------------------------ screen size
 
-/** Tailwind's md breakpoint. */
+/** Tailwind's md breakpoint: from here a PDF can show inside the page. */
 const WIDE = "(min-width: 48rem)";
 
-function subscribeWide(onChange: () => void) {
-  const query = window.matchMedia(WIDE);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-/**
- * Whether the screen is md or wider, so the iframe is only made where it can
- * show the PDF. (A hidden iframe still loads, and some phones download it.)
- */
-function useWide(): boolean {
+/** Whether a media query matches; false while rendering on the server. */
+export function useMedia(query: string): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const list = window.matchMedia(query);
+      list.addEventListener("change", onChange);
+      return () => list.removeEventListener("change", onChange);
+    },
+    [query],
+  );
   return useSyncExternalStore(
-    subscribeWide,
-    () => window.matchMedia(WIDE).matches,
+    subscribe,
+    () => window.matchMedia(query).matches,
     () => false,
   );
 }

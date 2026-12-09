@@ -72,6 +72,8 @@ export function describeActivity(a: Activity, nameOf: (email: string) => string)
       return `${who} reopened “${d}”`;
     case "task.remove":
       return `${who} removed the task “${d}”`;
+    case "report.start":
+      return `${who} started writing the ${d} report`;
     case "upload":
       return d ? `${who} uploaded ${d}` : `${who} uploaded a document`;
     case "setup.connect":

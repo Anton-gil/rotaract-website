@@ -3,20 +3,19 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { AVENUES, CLUB } from "@/config/club";
 import { requireUser } from "@/lib/auth";
+import { canEditEvent, docKey } from "@/lib/events";
 import { formatTime, listJoin } from "@/lib/format";
-import { displayName, listPeople } from "@/lib/people";
+import { displayName, listPeople, type Person } from "@/lib/people";
 import { eventWhen, getPortal, type PortalEvent } from "@/lib/portal";
-import { REPORT_SIZES, type ReportInput } from "@/lib/report/pdf";
-import { sampleSections } from "@/lib/report/sample";
+import { toReportInput, type Preparer } from "@/lib/report/draft";
+import { canEditReport, getReportDraft } from "@/lib/reports";
 import { ROLES } from "@/lib/roles";
 import { cleanName } from "@/lib/uploads";
 import { Card, PageHeader } from "@/components/ui";
+import { ReportEditor } from "./report-editor";
 import { PreviewSkeleton, ReportPreview } from "./report-preview";
 
 export const metadata: Metadata = { title: "Report" };
-
-const DESCRIPTION =
-  "A preview on the club's template, with this event's details and sample text. Writing the report comes next.";
 
 export default function ReportPage(props: PageProps<"/events/[slug]/report">) {
   return (
@@ -28,37 +27,45 @@ export default function ReportPage(props: PageProps<"/events/[slug]/report">) {
 
 async function Report({ params }: { params: PageProps<"/events/[slug]/report">["params"] }) {
   const { slug } = await params;
-  const [user, portal, people] = await Promise.all([requireUser(), getPortal(), listPeople()]);
+  const [user, portal, people, draft] = await Promise.all([requireUser(), getPortal(), listPeople(), getReportDraft(slug)]);
   const event = portal.events.find((e) => e.slug === slug);
   if (!event) notFound();
+  const layer = portal.layer;
+  const canEdit = canEditReport(user, slug, layer);
 
   // Chairperson first, then co-chairs, as on the event page. Anyone no longer in the portal is left out.
-  const names = new Map(people.map((p) => [p.id, displayName(p)]));
-  const chairs = (portal.layer.chairs.get(slug) ?? []).flatMap((id) => {
-    const name = names.get(id);
-    return name ? [`Rtr. ${name}`] : [];
+  const byId = new Map(people.map((p) => [p.id, p]));
+  const chairs = (layer.chairs.get(slug) ?? []).flatMap((id) => {
+    const p = byId.get(id);
+    return p ? [printedName(p)] : [];
   });
-
   const r = event.record;
-  const input: ReportInput = {
-    title: event.name,
-    subtitle: event.tagline ?? "",
-    preparedBy: {
-      name: `Rtr. ${user.displayName}`,
-      position: user.position?.trim() || ROLES[user.role].label,
-      year: fullYear(CLUB.year),
-    },
-    details: [
-      { label: "Event no", value: r?.number ? String(r.number).padStart(2, "0") : "" },
-      { label: "Date", value: event.date ? longDate(event.date) : "" },
-      { label: "Time", value: formatTime(r?.time) ?? "" },
-      { label: "Venue", value: r?.venue?.trim() ?? "" },
-      { label: "Avenue", value: AVENUES.find((a) => a.key === r?.avenue)?.label ?? "" },
-      { label: "Chairpersons", value: listJoin(chairs) },
-    ].filter((d) => d.value),
-    sdgs: r?.sdgs ?? [],
-    sections: sampleSections(event.name),
-  };
+  const details = [
+    { label: "Event no", value: r?.number ? String(r.number).padStart(2, "0") : "" },
+    { label: "Date", value: event.date ? longDate(event.date) : "" },
+    { label: "Time", value: formatTime(r?.time) ?? "" },
+    { label: "Venue", value: r?.venue?.trim() ?? "" },
+    { label: "Avenue", value: AVENUES.find((a) => a.key === r?.avenue)?.label ?? "" },
+    { label: "Chairpersons", value: listJoin(chairs) },
+  ].filter((d) => d.value);
+
+  // Who can be named under "Prepared by": everyone in the portal, and whoever already is.
+  const preparers: Preparer[] = people
+    .filter((p) => p.active || p.id === draft?.preparedBy)
+    .map((p) => ({
+      id: p.id,
+      name: displayName(p),
+      printed: printedName(p),
+      position: p.position?.trim() || ROLES[p.role].label,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  // The person the report is given to, else whoever is writing.
+  const assignee = layer.plans.get(docKey(slug, "report"))?.assigneeId;
+  const defaultPreparer = assignee && preparers.some((p) => p.id === assignee) ? assignee : user.id;
+
+  const eventDefaults = { name: event.name, tagline: event.tagline ?? "", sdgs: [...(r?.sdgs ?? [])].sort((a, b) => a - b) };
+  const year = fullYear(CLUB.year);
+  const file = fileName(event);
 
   return (
     <>
@@ -66,13 +73,57 @@ async function Report({ params }: { params: PageProps<"/events/[slug]/report">["
         back={{ href: `/events/${slug}`, label: event.name }}
         eyebrow={event.name}
         title="Report"
-        description={DESCRIPTION}
+        description={
+          canEdit
+            ? "Write the report here. It saves as you go, and the PDF shows it exactly as it will be filed."
+            : "The report as it stands. This event's chairpersons, the person the report is given to, the President and the Secretary can edit it."
+        }
       />
-      <ReportPreview input={input} fileName={fileName(event)}>
-        <HowItsSet />
-      </ReportPreview>
+      {canEdit ? (
+        <ReportEditor
+          slug={slug}
+          fileName={file}
+          event={eventDefaults}
+          details={details}
+          year={year}
+          people={preparers}
+          draft={draft}
+          defaultPreparer={defaultPreparer}
+          viewerName={user.displayName}
+          editEventHref={canEditEvent(user, slug, layer) ? `/events/${slug}/edit` : null}
+        />
+      ) : (
+        <div className="space-y-4">
+          {!draft && (
+            <Card className="p-5 sm:p-6">
+              <p className="text-sm text-fg-muted">Nobody has started writing this report yet. Below is its cover and event details.</p>
+            </Card>
+          )}
+          <ReportPreview
+            fileName={file}
+            input={toReportInput({
+              cover: {
+                title: draft?.title ?? eventDefaults.name,
+                subtitle: draft?.subtitle ?? eventDefaults.tagline,
+                preparedBy: draft?.preparedBy ?? null,
+                sdgs: draft?.sdgs ?? eventDefaults.sdgs,
+              },
+              eventName: event.name,
+              preparer: preparers.find((p) => p.id === draft?.preparedBy),
+              year,
+              details,
+              sections: draft?.sections ?? [],
+            })}
+          />
+        </div>
+      )}
     </>
   );
+}
+
+/** "Rtr. Nikita N" for members; faculty without the "Rtr.". */
+function printedName(p: Person): string {
+  return p.role === "faculty" ? displayName(p) : `Rtr. ${displayName(p)}`;
 }
 
 /** "2026-27" → "2026 - 2027", as the cover prints it. */
@@ -101,45 +152,11 @@ function fileName(event: PortalEvent): string {
   return `${date}${name} - Report.pdf`;
 }
 
-/** The type rules the PDF follows, as plain rows. */
-function HowItsSet() {
-  const rows = [
-    { label: "Font", value: "Poppins" },
-    { label: "Body", value: `${REPORT_SIZES.body} pt` },
-    { label: "Subheadings", value: `${REPORT_SIZES.subheading} pt` },
-    { label: "Section headings", value: `${REPORT_SIZES.heading} pt` },
-    { label: "Title", value: `Up to ${REPORT_SIZES.title} pt` },
-  ];
-  return (
-    <Card className="p-5 sm:p-6">
-      <h2 className="text-sm font-semibold text-fg">How it&rsquo;s set</h2>
-      <dl className="mt-2 divide-y divide-edge text-sm">
-        {rows.map((row) => (
-          <div key={row.label} className="flex items-baseline justify-between gap-4 py-2">
-            <dt className="text-fg-muted">{row.label}</dt>
-            <dd className="tabular text-fg">{row.value}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-3 text-xs leading-relaxed text-fg-faint">
-        The event details are this event&rsquo;s own. The sections are sample text for now.
-      </p>
-    </Card>
-  );
-}
-
 function ReportSkeleton() {
   return (
     <div aria-busy>
-      <PageHeader
-        eyebrow={<span aria-hidden className="inline-block h-3.5 w-40 max-w-full animate-pulse rounded-full bg-surface-2 align-middle" />}
-        title="Report"
-        description={DESCRIPTION}
-      />
-      <span className="sr-only">Loading the report</span>
-      <PreviewSkeleton>
-        <HowItsSet />
-      </PreviewSkeleton>
+      <PageHeader title="Report" />
+      <PreviewSkeleton />
     </div>
   );
 }

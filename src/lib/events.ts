@@ -230,10 +230,10 @@ export async function saveEvent(
   await logActivity(actorId, input.create ? "event.add" : "event.edit", d.name);
 }
 
-/** Removes an event added on the site, with its plans, reviews and tasks. Only for events with no Drive folders. */
+/** Removes an event added on the site, with its plans, reviews, tasks and report draft. Only for events with no Drive folders. */
 export async function removeEvent(slug: string, name: string, actorId: number) {
   await (await getDb()).batch(
-    ["events", "event_chairs", "event_docs", "reviews", "tasks", "event_settings"].map((table) => ({
+    ["events", "event_chairs", "event_docs", "reviews", "tasks", "event_settings", "report_drafts"].map((table) => ({
       text: `DELETE FROM ${table} WHERE slug = $1`,
       params: [slug],
     })),

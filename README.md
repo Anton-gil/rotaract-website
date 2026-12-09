@@ -108,6 +108,30 @@ For whoever maintains the portal (System admins only):
   sent back to them, their tasks, and (for approvers) what is waiting for
   review. Late items come first, in flame.
 
+## Report Studio
+
+**Report** on an event's page writes its report on the club's template and
+shows the PDF as it will be filed.
+
+- **Who can write it:** the event's chairpersons, whoever the report is
+  assigned to, the President, the Secretary and System admins. Everyone else
+  sees the PDF only.
+- **The cover:** the title, subtitle and SDGs start as the event's own and can
+  be changed for the report. "Prepared by" starts as the person the report is
+  assigned to, else whoever starts writing it. The event details (number,
+  date, time, venue, avenue, chairpersons) come from the event, never retyped.
+- **Sections:** Introduction, Objectives, Event proceedings, Key highlights and
+  Conclusion to start; they can be added, renamed, moved and removed, and each
+  can start on a new page. Writing allows bold, italic, bullet and numbered
+  lists and subheadings. Pasted text keeps those and drops fonts and colours.
+  Empty sections stay out of the PDF.
+- **Saving:** a few seconds after each change. If two people write at once,
+  nothing is overwritten unseen: the second to save chooses whose version to
+  keep.
+- **The PDF:** built in the browser with pdf-lib on `public/report/template.pdf`
+  in Poppins (14 pt text, 18 pt subheadings, 22 pt section headings), with the
+  UN's SDG icons. On phones it opens in the phone's PDF viewer.
+
 ## Where things are
 
 | Path | What |
@@ -123,6 +147,7 @@ For whoever maintains the portal (System admins only):
 | `src/lib/portal.ts` | Turns the Drive listing into events, gaps, Drive health and albums, with the event details, plans and reviews from the database laid over it |
 | `src/lib/events.ts`, `src/lib/work.ts` | Events added on the site, chairpersons, who owes each document, reviews and tasks; and each person's "Your work" list |
 | `src/app/(portal)/events/new`, `events/[slug]/edit`, `events/actions.ts`, `events/[slug]/actions.ts` | The event form, Assign, review buttons and tasks |
+| `src/lib/report/*`, `src/lib/reports.ts`, `src/app/(portal)/events/[slug]/report/*`, `public/report/` | Report Studio: the PDF builder and its text format, report drafts (`report_drafts` table), the editor page, and the template, fonts and SDG icons |
 | `src/app/(auth)/*` | Sign-in and first-password screens |
 | `src/app/(portal)/*` | Overview, events, library, media, people, account, setup, admin |
 | `src/proxy.ts` | Sends visitors without a session to the sign-in page |

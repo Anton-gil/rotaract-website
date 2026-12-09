@@ -209,6 +209,23 @@ const SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS tasks_event ON tasks(slug)`,
   `CREATE INDEX IF NOT EXISTS tasks_open ON tasks(assignee_id) WHERE done_at IS NULL`,
+  // The report being written for an event, one per event. Title, subtitle and
+  // sdgs are null while they follow the event's own; sdgs is a JSON array and
+  // sections a JSON list of { id, title, blocks, newPage }. `version` goes up
+  // with every save, so two people saving at once can't overwrite each other unseen.
+  `CREATE TABLE IF NOT EXISTS report_drafts (
+    slug text PRIMARY KEY,
+    title text,
+    subtitle text,
+    prepared_by integer REFERENCES users(id) ON DELETE SET NULL,
+    sdgs text,
+    sections text NOT NULL,
+    version integer NOT NULL,
+    created_by integer REFERENCES users(id) ON DELETE SET NULL,
+    created_at text NOT NULL,
+    updated_by integer REFERENCES users(id) ON DELETE SET NULL,
+    updated_at text NOT NULL
+  )`,
 ];
 
 /** Any fixed number: it only has to be the same everywhere the schema is set up. */
