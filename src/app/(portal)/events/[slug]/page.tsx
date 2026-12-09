@@ -138,11 +138,16 @@ async function EventDetail({ params }: { params: PageProps<"/events/[slug]">["pa
         title={event.name}
         description={[event.tagline, whenAndWhere(event)].filter(Boolean).join(" · ")}
         actions={
-          ctx.editor ? (
-            <LinkButton href={`/events/${slug}/edit`} variant="secondary">
-              Edit event
+          <>
+            <LinkButton href={`/events/${slug}/report`} variant="secondary">
+              Report
             </LinkButton>
-          ) : undefined
+            {ctx.editor && (
+              <LinkButton href={`/events/${slug}/edit`} variant="secondary">
+                Edit event
+              </LinkButton>
+            )}
+          </>
         }
       />
 
