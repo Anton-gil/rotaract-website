@@ -34,7 +34,7 @@ async function EditEvent({ params }: { params: PageProps<"/events/[slug]/edit">[
       <>
         <PageHeader back={back} eyebrow="Edit event" title={event.name} />
         <EmptyState title="Not for your role">
-          The President, the Secretary and this event&rsquo;s chairpersons can edit it.
+          The President, the Vice President, the Secretary and this event&rsquo;s chairpersons can edit it.
         </EmptyState>
       </>
     );

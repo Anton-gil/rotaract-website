@@ -8,6 +8,10 @@
 export const ROLES = {
   admin: { label: "System admin", note: "Everything, plus the Admin page: health checks, the full activity log and locked accounts" },
   president: { label: "President", note: "Everything, including people and setup" },
+  vicepresident: {
+    label: "Vice President",
+    note: "Uploads documents, adds and edits events, says who owes what by when, approves documents or asks for changes",
+  },
   secretary: { label: "Secretary", note: "Uploads documents, adds and edits events, says who owes what by when" },
   treasurer: { label: "Treasurer", note: "Uploads documents and bills, decides when an event has no bills" },
   director: { label: "Director", note: "Sees everything and uploads documents" },
@@ -47,6 +51,7 @@ const CLUB_LEAD: Permission[] = ["people", "setup", "bills", "upload", "events",
 const PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: [...CLUB_LEAD, "admin"],
   president: CLUB_LEAD,
+  vicepresident: ["upload", "events", "review"],
   treasurer: ["bills", "upload"],
   secretary: ["upload", "events"],
   director: ["upload"],

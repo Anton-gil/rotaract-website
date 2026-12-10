@@ -33,7 +33,7 @@ async function NewEvent() {
   if (!can(user.role, "events")) {
     return (
       <EmptyState title="Not for your role">
-        The President and the Secretary add events. An event&rsquo;s chairpersons can edit it once it&rsquo;s added.
+        The President, the Vice President and the Secretary add events. An event&rsquo;s chairpersons can edit it once it&rsquo;s added.
       </EmptyState>
     );
   }

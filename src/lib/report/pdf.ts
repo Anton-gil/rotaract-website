@@ -68,6 +68,8 @@ const hex = (h: string): Color =>
   rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
 const INK = hex("#1B1B1B");
 const GOLD = hex("#DDA93A");
+/** The cover band's own colour, measured from the template, so a taller band is seamless. */
+const MAROON = hex("#660E0D");
 
 /** Where things go on the cover. */
 const COVER = {
@@ -80,8 +82,11 @@ const COVER = {
   /** The smallest the title and subtitle get before long ones are cut short. */
   minTitle: 18,
   minSubtitle: 12,
-  /** The maroon band for the SDG icons. */
-  band: { top: 716, bottom: 824 },
+  /**
+   * The maroon band for the SDG icons, and the space kept above and below two
+   * rows of them; the band grows upward to make that room.
+   */
+  band: { top: 716, bottom: 824, margin: 16 },
 };
 
 /** The text area of a content page: below the letterhead's gold edge, above the bottom margin. */
@@ -128,11 +133,17 @@ export async function buildReport(input: ReportInput, assets: ReportAssets, layo
     if (bytes) icons.push(await doc.embedJpg(own(bytes)));
   }
 
-  // The cover.
+  // The cover. Two rows of goals need a taller band: it grows upward, and "Prepared by" moves up with it.
   const cover = doc.addPage([W, H]);
   cover.drawPage(coverTemplate, { x: 0, y: 0, width: W, height: H });
-  drawCover(cover, input, fonts, keep, W, H);
-  drawSdgBand(cover, icons, W, H);
+  const band = sdgLayout(icons.length, W);
+  const grown = COVER.band.top - band.top;
+  if (grown > 0) {
+    // Half a point into the template's band, so no hairline shows at the join.
+    cover.drawRectangle({ x: 0, y: H - (COVER.band.top + 0.5), width: W, height: grown + 0.5, color: MAROON });
+  }
+  drawCover(cover, input, fonts, keep, W, H, COVER.preparedBottom - grown);
+  drawSdgBand(cover, icons, W, H, band);
 
   // The content pages.
   const width = W - CONTENT.left - CONTENT.right;
@@ -195,7 +206,8 @@ const withoutColon = (s: string) => s.replace(/\s*[:：]+$/, "");
 
 // ------------------------------------------------------------ cover
 
-function drawCover(page: PDFPage, input: ReportInput, fonts: Fonts, keep: Keep, W: number, H: number) {
+/** `preparedBottom`: where the "Prepared by" block ends, above the band. */
+function drawCover(page: PDFPage, input: ReportInput, fonts: Fonts, keep: Keep, W: number, H: number, preparedBottom: number) {
   const size = REPORT_SIZES.prepared;
   const lead = size * 1.5;
   const maxWidth = W - 2 * COVER.sideMargin;
@@ -212,7 +224,7 @@ function drawCover(page: PDFPage, input: ReportInput, fonts: Fonts, keep: Keep, 
       text,
     })),
   );
-  const preparedTop = COVER.preparedBottom - prepared.length * lead;
+  const preparedTop = preparedBottom - prepared.length * lead;
   prepared.forEach((l, i) => {
     const baseline = H - (preparedTop + i * lead + baselineOffset(l.font, size, lead));
     page.drawText(l.text, { x: COVER.left, y: baseline, size, font: l.font, color: INK });
@@ -274,17 +286,34 @@ function drawCover(page: PDFPage, input: ReportInput, fonts: Fonts, keep: Keep, 
   }
 }
 
-/** The SDG icons, centred in the cover's maroon band: one row up to six, then two smaller rows. */
-function drawSdgBand(page: PDFPage, icons: PDFImage[], W: number, H: number) {
-  const n = icons.length;
-  if (n === 0) return;
+type SdgLayout = { top: number; perRow: number[]; size: number; gap: number; rowGap: number };
+
+/**
+ * Where the SDG icons go: up to eight in one row in the template's band (80
+ * pt icons for up to six, a little smaller for seven or eight); more in two
+ * rows, in a band grown upward so both rows have the same room above and below.
+ */
+function sdgLayout(n: number, W: number): SdgLayout {
   const usable = W - 2 * COVER.sideMargin;
-  const middle = (COVER.band.top + COVER.band.bottom) / 2;
-  const rows = n <= 6 ? [icons] : [icons.slice(0, Math.ceil(n / 2)), icons.slice(Math.ceil(n / 2))];
-  const perRow = rows[0].length;
-  const gap = n <= 3 ? 36 : n <= 6 ? 14 : 10;
-  const size = Math.min(n <= 6 ? 80 : 46, (usable - (perRow - 1) * gap) / perRow);
-  const rowGap = 8;
+  if (n <= 8) {
+    const gap = n <= 3 ? 36 : n <= 6 ? 14 : 12;
+    const size = n > 0 ? Math.min(80, (usable - (n - 1) * gap) / n) : 0;
+    return { top: COVER.band.top, perRow: [n], size, gap, rowGap: 0 };
+  }
+  const first = Math.ceil(n / 2);
+  const gap = 10;
+  const rowGap = 10;
+  const size = Math.min(48, (usable - (first - 1) * gap) / first);
+  const top = Math.min(COVER.band.top, COVER.band.bottom - (2 * size + rowGap + 2 * COVER.band.margin));
+  return { top, perRow: [first, n - first], size, gap, rowGap };
+}
+
+/** The SDG icons, centred in the cover's maroon band. */
+function drawSdgBand(page: PDFPage, icons: PDFImage[], W: number, H: number, band: SdgLayout) {
+  if (icons.length === 0) return;
+  const { size, gap, rowGap } = band;
+  const rows = band.perRow.map((count, i) => icons.slice(i === 0 ? 0 : band.perRow[0], i === 0 ? count : undefined));
+  const middle = (band.top + COVER.band.bottom) / 2;
   let top = middle - (rows.length * size + (rows.length - 1) * rowGap) / 2;
   for (const row of rows) {
     const total = row.length * size + (row.length - 1) * gap;

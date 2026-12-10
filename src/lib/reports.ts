@@ -13,7 +13,10 @@ type DraftRow = {
   title: string | null;
   subtitle: string | null;
   prepared_by: number | null;
+  prepared_name: string | null;
+  prepared_position: string | null;
   sdgs: string | null;
+  notes: string | null;
   sections: string;
   version: number;
   created_by: number | null;
@@ -21,7 +24,8 @@ type DraftRow = {
   updated_at: string;
 };
 
-const COLUMNS = "title, subtitle, prepared_by, sdgs, sections, version, created_by, updated_by, updated_at";
+const COLUMNS =
+  "title, subtitle, prepared_by, prepared_name, prepared_position, sdgs, notes, sections, version, created_by, updated_by, updated_at";
 
 function parse(text: string | null): unknown {
   if (text === null) return null;
@@ -39,7 +43,10 @@ function toDraft(r: DraftRow): ReportDraft {
     title: r.title,
     subtitle: r.subtitle,
     preparedBy: r.prepared_by,
+    preparedName: r.prepared_name,
+    preparedPosition: r.prepared_position,
     sdgs: Array.isArray(sdgs) ? sdgs.filter((n): n is number => Number.isInteger(n) && n >= 1 && n <= 17) : null,
+    notes: r.notes,
     // Stored by this code after the same check, so this only guards against hand edits.
     sections: typeof sections === "string" ? [] : sections,
     version: r.version,
@@ -47,6 +54,12 @@ function toDraft(r: DraftRow): ReportDraft {
     updatedBy: r.updated_by,
     updatedAt: r.updated_at,
   };
+}
+
+/** When the event's report draft was last saved, or null if nobody has started one. */
+export async function reportDraftSavedAt(slug: string): Promise<string | null> {
+  const [r] = await (await getDb()).query<{ updated_at: string }>("SELECT updated_at FROM report_drafts WHERE slug = $1", [slug]);
+  return r?.updated_at ?? null;
 }
 
 export async function getReportDraft(slug: string): Promise<ReportDraft | null> {
@@ -78,20 +91,25 @@ export async function saveReportDraft(
     JSON.stringify(content.sections),
     actorId,
     at,
+    content.preparedName,
+    content.preparedPosition,
+    content.notes,
   ];
   type Saved = { version: number; updated_at: string };
   const rows =
     baseVersion === null
       ? await db.query<Saved>(
-          `INSERT INTO report_drafts (slug, title, subtitle, prepared_by, sdgs, sections, version, created_by, created_at, updated_by, updated_at)
-           VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $7, $8)
+          `INSERT INTO report_drafts (slug, title, subtitle, prepared_by, sdgs, sections, version, created_by, created_at,
+             updated_by, updated_at, prepared_name, prepared_position, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $7, $8, $9, $10, $11)
            ON CONFLICT (slug) DO NOTHING RETURNING version, updated_at`,
           values,
         )
       : await db.query<Saved>(
           `UPDATE report_drafts SET title = $2, subtitle = $3, prepared_by = $4, sdgs = $5, sections = $6,
-             version = version + 1, updated_by = $7, updated_at = $8
-           WHERE slug = $1 AND version = $9 RETURNING version, updated_at`,
+             version = version + 1, updated_by = $7, updated_at = $8,
+             prepared_name = $9, prepared_position = $10, notes = $11
+           WHERE slug = $1 AND version = $12 RETURNING version, updated_at`,
           [...values, baseVersion],
         );
   if (rows.length > 0) {
@@ -106,7 +124,7 @@ export async function saveReportDraft(
 
 /**
  * Who can write an event's report: whoever can edit the event (the
- * President, the Secretary, its chairpersons) and the person the report is
+ * President, the Vice President, the Secretary, its chairpersons) and the person the report is
  * given to.
  */
 export function canEditReport(user: { id: number; role: Role }, slug: string, layer: EventLayer): boolean {

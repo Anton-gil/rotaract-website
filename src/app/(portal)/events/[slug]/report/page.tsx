@@ -7,7 +7,7 @@ import { canEditEvent, docKey } from "@/lib/events";
 import { formatTime, listJoin } from "@/lib/format";
 import { displayName, listPeople, type Person } from "@/lib/people";
 import { eventWhen, getPortal, type PortalEvent } from "@/lib/portal";
-import { toReportInput, type Preparer } from "@/lib/report/draft";
+import { coverOf, toReportInput, type Preparer } from "@/lib/report/draft";
 import { canEditReport, getReportDraft } from "@/lib/reports";
 import { ROLES } from "@/lib/roles";
 import { cleanName } from "@/lib/uploads";
@@ -76,7 +76,7 @@ async function Report({ params }: { params: PageProps<"/events/[slug]/report">["
         description={
           canEdit
             ? "Write the report here. It saves as you go, and the PDF shows it exactly as it will be filed."
-            : "The report as it stands. This event's chairpersons, the person the report is given to, the President and the Secretary can edit it."
+            : "The report as it stands. This event's chairpersons, the person the report is given to, the President, the Vice President and the Secretary can edit it."
         }
       />
       {canEdit ? (
@@ -102,14 +102,8 @@ async function Report({ params }: { params: PageProps<"/events/[slug]/report">["
           <ReportPreview
             fileName={file}
             input={toReportInput({
-              cover: {
-                title: draft?.title ?? eventDefaults.name,
-                subtitle: draft?.subtitle ?? eventDefaults.tagline,
-                preparedBy: draft?.preparedBy ?? null,
-                sdgs: draft?.sdgs ?? eventDefaults.sdgs,
-              },
+              cover: coverOf(draft, eventDefaults, preparers, null),
               eventName: event.name,
-              preparer: preparers.find((p) => p.id === draft?.preparedBy),
               year,
               details,
               sections: draft?.sections ?? [],

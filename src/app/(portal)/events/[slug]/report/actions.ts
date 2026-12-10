@@ -31,7 +31,7 @@ export async function saveReportAction(slug: string, content: unknown, baseVersi
   if (!canEditReport(user, slug, portal.layer)) {
     return {
       ok: false,
-      error: "Only this event's chairpersons, the person the report is given to, the President and the Secretary can edit it.",
+      error: "Only this event's chairpersons, the person the report is given to, the President, the Vice President and the Secretary can edit it.",
     };
   }
   const draft = cleanDraft(content);

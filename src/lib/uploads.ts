@@ -10,7 +10,12 @@
  *
  * Flow: POST /api/uploads/start checks everything, finds or makes the folder,
  * and opens one Google upload session per file; the browser sends each file
- * in chunks; POST /api/uploads/finish checks the new file and records it.
+ * in chunks; POST /api/uploads/finish checks the new file and records it. The
+ * browser side is in lib/upload-client.ts.
+ *
+ * The Report Studio saves its PDF the same way, as the event's next version
+ * ("… - Report v2.pdf"); POST /api/uploads/next tells it the name first, for
+ * its confirmation.
  *
  * Server only.
  */
@@ -187,15 +192,24 @@ function extensionOf(name: string): string | null {
 }
 
 /**
- * Drive names for a batch. Documents become "2026-11-02 Pattasu - Report.pdf"
- * ("… - Report 2.pdf" for the second in one go), dated by the event date set
- * on the site, else the event's earliest file, else today; photos and videos
- * keep their own names. A name already in the folder gets " (2)", " (3)" and so on.
+ * "2026-11-02 Pattasu - Report": a document's name without its extension,
+ * dated by the event date set on the site, else the event's earliest file,
+ * else today.
  */
-function nameFiles(files: Checked[], event: PortalEvent, type: DocType, label: string, taken: Set<string>): string[] {
+function docTitle(event: PortalEvent, label: string): string {
   const when = event.date ?? event.firstDate ?? "";
   const date = /^\d{4}-\d{2}-\d{2}/.test(when) ? when.slice(0, 10) : today();
-  const titled = `${date} ${clip(cleanName(event.name), 80)} - ${label}`;
+  return `${date} ${clip(cleanName(event.name), 80)} - ${label}`;
+}
+
+/**
+ * Drive names for a batch. Documents become "2026-11-02 Pattasu - Report.pdf"
+ * ("… - Report 2.pdf" for the second in one go; see docTitle for the date);
+ * photos and videos keep their own names. A name already in the folder gets
+ * " (2)", " (3)" and so on.
+ */
+function nameFiles(files: Checked[], event: PortalEvent, type: DocType, label: string, taken: Set<string>): string[] {
+  const titled = docTitle(event, label);
   const used = new Set(taken);
   return files.map((f, i) => {
     let stem: string;
@@ -214,6 +228,23 @@ function nameFiles(files: Checked[], event: PortalEvent, type: DocType, label: s
     used.add(name.toLowerCase());
     return name;
   });
+}
+
+/**
+ * The name for a new version of a document saved from the portal, such as the
+ * Report Studio's PDF: "2026-11-02 Pattasu - Report.pdf" while the event has
+ * no file for that document, then "… - Report v2.pdf", "… - Report v3.pdf".
+ * Every file the event already has for the document counts as an earlier
+ * version, and a name already in the folder moves on to the next number.
+ * `ext` includes the dot.
+ */
+function versionName(event: PortalEvent, type: DocType, ext: string, taken: Set<string>): { name: string; version: number } {
+  const label = DOC_TYPES.find((d) => d.key === type)!.label;
+  const stem = clip(docTitle(event, label), MAX_NAME - ext.length - 5);
+  for (let version = event.docs[type].files.length + 1; ; version++) {
+    const name = version === 1 ? `${stem}${ext}` : `${stem} v${version}${ext}`;
+    if (!taken.has(name.toLowerCase())) return { name, version };
+  }
 }
 
 // ------------------------------------------------------------ folders
@@ -346,14 +377,24 @@ export async function uploadGate(): Promise<UploadGate> {
 
 // ------------------------------------------------------------ start
 
-export type StartInput = { event: string; type: DocType; files: Picked[] };
+/**
+ * `versioned`: one document saved as the event's next version (the Report
+ * Studio), named by versionName instead of nameFiles.
+ */
+export type StartInput = { event: string; type: DocType; files: Picked[]; versioned: boolean };
 export type StartedUpload = { id: string; uploadUrl: string; name: string };
 
-export function parseStart(body: unknown): StartInput {
-  const b = (body ?? {}) as Record<string, unknown>;
+/** The event slug and document type a request names. */
+function eventAndType(b: Record<string, unknown>): { event: string; type: DocType } {
   if (typeof b.event !== "string" || !/^[a-z0-9-]{1,120}$/.test(b.event)) throw new UploadError("The request didn't say which event.");
   const type = DOC_TYPES.find((d) => d.key === b.type)?.key;
   if (!type) throw new UploadError("The request didn't say which document.");
+  return { event: b.event, type };
+}
+
+export function parseStart(body: unknown): StartInput {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const { event, type } = eventAndType(b);
   if (!Array.isArray(b.files) || b.files.length === 0) throw new UploadError("Pick at least one file.");
   if (b.files.length > MAX_FILES) throw new UploadError(`Pick up to ${MAX_FILES} files at a time.`);
   const files = b.files.map((raw: unknown) => {
@@ -370,7 +411,28 @@ export function parseStart(body: unknown): StartInput {
   if (files.reduce((sum, f) => sum + f.size, 0) > MAX_REQUEST_BYTES) {
     throw new UploadError("That's over 20 GB in one go. Upload fewer files at a time.");
   }
-  return { event: b.event, type, files };
+  const versioned = b.versioned === true;
+  if (versioned && (type === "photos" || files.length !== 1)) throw new UploadError("A new version is one document at a time.");
+  return { event, type, files, versioned };
+}
+
+/** Throws unless this person's role may upload this document. */
+function checkMayUpload(user: SessionUser, type: DocType) {
+  if (!can(user.role, permissionFor(type))) {
+    throw new UploadError(
+      type === "bills" ? "Only the Treasurer and the President can upload bills." : "Your role can't upload documents.",
+      403,
+    );
+  }
+}
+
+/** The portal as the last Drive sync saw it, and the event the upload is for. */
+async function findEvent(slug: string): Promise<{ portal: Portal; event: PortalEvent }> {
+  const [data, layer] = await Promise.all([loadDriveData(), loadEventLayer()]);
+  const portal = buildPortal(data, layer);
+  const event = portal.events.find((e) => e.slug === slug);
+  if (!event) throw new UploadError("That event isn't in the portal any more. Reload the page.", 404);
+  return { portal, event };
 }
 
 /** Runs `fn` over `items`, at most `limit` at a time, keeping the order of results. */
@@ -399,12 +461,7 @@ export async function startUploads(user: SessionUser, input: StartInput): Promis
     new Date(Date.now() - UNFINISHED_KEEP_MS).toISOString(),
   ]);
 
-  if (!can(user.role, permissionFor(input.type))) {
-    throw new UploadError(
-      input.type === "bills" ? "Only the Treasurer and the President can upload bills." : "Your role can't upload documents.",
-      403,
-    );
-  }
+  checkMayUpload(user, input.type);
   const [open] = await d.query<{ n: number }>(
     "SELECT count(*)::int AS n FROM uploads WHERE user_id = $1 AND finished_at IS NULL AND started_at >= $2",
     [user.id, new Date(Date.now() - 60 * 60 * 1000).toISOString()],
@@ -415,17 +472,16 @@ export async function startUploads(user: SessionUser, input: StartInput): Promis
   const gate = await uploadGate();
   if (!gate.open) throw new UploadError(gate.reason, 409);
 
-  const [data, layer] = await Promise.all([loadDriveData(), loadEventLayer()]);
-  const portal = buildPortal(data, layer);
-  const event = portal.events.find((e) => e.slug === input.event);
-  if (!event) throw new UploadError("That event isn't in the portal any more. Reload the page.", 404);
+  const { portal, event } = await findEvent(input.event);
   const label = DOC_TYPES.find((dt) => dt.key === input.type)!.label;
   const files = input.files.map((f) => checkFile(f, input.type));
 
   const folder = await resolveFolder(portal, event, input.type);
   const inScan = (portal.children.get(folder.path) ?? []).map((i) => i.name);
   const taken = new Set([...inScan, ...(await listChildNames(folder.id))].map((n) => n.trim().toLowerCase()));
-  const names = nameFiles(files, event, input.type, label, taken);
+  const names = input.versioned
+    ? [versionName(event, input.type, `.${files[0].ext}`, taken).name]
+    : nameFiles(files, event, input.type, label, taken);
 
   const description = `Uploaded by ${clip(cleanName(user.displayName), 80)} through the ${CLUB.shortName} portal`;
   const origin = siteOrigin();
@@ -443,6 +499,41 @@ export async function startUploads(user: SessionUser, input: StartInput): Promis
     })),
   );
   return files.map((_, i) => ({ id: ids[i], uploadUrl: urls[i], name: names[i] }));
+}
+
+// ------------------------------------------------------------ next version
+
+export type NextInput = { event: string; type: DocType; ext: string };
+export type NextVersion = { name: string; version: number; folder: string };
+
+export function parseNext(body: unknown): NextInput {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const { event, type } = eventAndType(b);
+  if (type === "photos") throw new UploadError("Photos don't have versions.");
+  const ext = typeof b.ext === "string" ? b.ext.toLowerCase() : "";
+  if (!Object.hasOwn(DOCUMENTS, ext)) throw new UploadError("That kind of file can't be filed here.");
+  return { event, type, ext };
+}
+
+/**
+ * What the next version of a document will be called and which folder it goes
+ * in ("REPORTS/Pattasu"), for the confirmation before the Report Studio saves
+ * to Drive. Checks what starting an upload checks, but reads only the portal's
+ * copy of the Drive and changes nothing. Starting the upload names the file
+ * again against the folder in Drive, so a file added there since the last
+ * sync can move it on a number.
+ */
+export async function nextVersion(user: SessionUser, input: NextInput): Promise<NextVersion> {
+  checkMayUpload(user, input.type);
+  const gate = await uploadGate();
+  if (!gate.open) throw new UploadError(gate.reason, 409);
+  const { portal, event } = await findEvent(input.event);
+  // The folder resolveFolder would pick, else the one it would make.
+  const known = event.docs[input.type].folders.find((f) => f.id);
+  const taken = new Set((known ? (portal.children.get(known.path) ?? []) : []).map((i) => i.name.trim().toLowerCase()));
+  const root = DOC_TYPES.find((d) => d.key === input.type)!.folder;
+  const folder = `${root}/${known ? known.name.trim() : eventFolderName(portal, event)}`;
+  return { ...versionName(event, input.type, `.${input.ext}`, taken), folder };
 }
 
 // ------------------------------------------------------------ finish

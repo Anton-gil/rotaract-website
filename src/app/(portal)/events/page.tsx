@@ -58,7 +58,7 @@ export default function EventsPage(props: PageProps<"/events">) {
   );
 }
 
-/** For the President, the Secretary and the System admin. */
+/** For the President, the Vice President, the Secretary and the System admin. */
 async function NewEventButton() {
   const user = await requireUser();
   return can(user.role, "events") ? <LinkButton href="/events/new">New event</LinkButton> : null;

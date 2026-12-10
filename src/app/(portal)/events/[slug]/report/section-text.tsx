@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { EditorContent, useEditor, useEditorState, type ChainedCommands } from "@tiptap/react";
+import { EditorContent, Extension, useEditor, useEditorState, type ChainedCommands } from "@tiptap/react";
+import { Plugin } from "@tiptap/pm/state";
+import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import { Bold, Heading3, Italic, List, ListOrdered } from "lucide-react";
 import type { Block } from "@/lib/report/markdown";
@@ -13,7 +15,35 @@ import { blocksToDoc, docToBlocks, type RichNode } from "@/lib/report/rich";
  * lists and bold or italic; fonts, colours, sizes, links and pictures fall
  * away, because the editor has nowhere to put them.
  */
+/** A gap the AI left: "[TO FILL]", "[TO FILL: number of guests]", "[to-fill]". */
+const GAP = /\[\s*to[\s-]*fill\b[^\]\n]*\]/gi;
+
+/** Marks each gap in flame, so it stands out until it's filled. Only colours the text; changes nothing. */
+const GapHighlight = Extension.create({
+  name: "gapHighlight",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin({
+        props: {
+          decorations(state) {
+            const marks: Decoration[] = [];
+            state.doc.descendants((node, pos) => {
+              if (!node.isText || !node.text) return;
+              for (const m of node.text.matchAll(GAP)) {
+                const from = pos + (m.index ?? 0);
+                marks.push(Decoration.inline(from, from + m[0].length, { class: "rounded bg-flame-600/25 px-0.5 text-flame-400" }));
+              }
+            });
+            return DecorationSet.create(state.doc, marks);
+          },
+        },
+      }),
+    ];
+  },
+});
+
 const EXTENSIONS = [
+  GapHighlight,
   StarterKit.configure({
     heading: { levels: [3] },
     blockquote: false,

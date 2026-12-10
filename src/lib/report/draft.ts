@@ -22,8 +22,13 @@ export type DraftContent = {
   /** Null: the event's short description. Empty: no subtitle. */
   subtitle: string | null;
   preparedBy: number | null;
+  /** The name and position the cover prints under "Prepared by". Null: as `preparedBy` is in the portal. */
+  preparedName: string | null;
+  preparedPosition: string | null;
   /** Null: the event's goals. */
   sdgs: number[] | null;
+  /** Rough notes for the AI prompt; not printed. */
+  notes: string | null;
   sections: DraftSection[];
 };
 
@@ -43,6 +48,10 @@ export const REPORT_LIMITS = {
   /** As the event form: NAME_MAX and TAGLINE_MAX. */
   title: 80,
   subtitle: 120,
+  preparedName: 80,
+  preparedPosition: 120,
+  /** About two pages of rough notes. */
+  notes: 6000,
 } as const;
 
 /** The sections a new report starts with, and what each one is for. */
@@ -61,6 +70,13 @@ export function hintFor(title: string): string {
   const key = title.trim().toLowerCase();
   return DEFAULT_SECTIONS.find((s) => s.title.toLowerCase() === key)?.hint ?? GENERIC_HINT;
 }
+
+/** Section titles compared loosely: "Event Proceedings:" matches "event proceedings". */
+export const titleKey = (title: string) =>
+  title
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
 
 export function newSection(id: string, title = ""): DraftSection {
   return { id, title, blocks: [], newPage: false };
@@ -90,14 +106,40 @@ export type Preparer = {
   position: string;
 };
 
-/** What the cover shows, after the event's own values fill any gaps. */
-export type Cover = { title: string; subtitle: string; preparedBy: number | null; sdgs: number[] };
+/** What the cover shows, after the event's and the preparer's own values fill any gaps. */
+export type Cover = {
+  title: string;
+  subtitle: string;
+  preparedBy: number | null;
+  /** As printed: "Rtr. Nikita N", "Editorial Board Head". */
+  preparedName: string;
+  preparedPosition: string;
+  sdgs: number[];
+};
+
+/** The cover of a draft (or of none yet), with the event's and the preparer's values where it has none. */
+export function coverOf(
+  draft: DraftContent | null,
+  event: { name: string; tagline: string; sdgs: number[] },
+  people: readonly Preparer[],
+  defaultPreparer: number | null,
+): Cover {
+  const preparedBy = draft?.preparedBy ?? defaultPreparer;
+  const person = people.find((p) => p.id === preparedBy);
+  return {
+    title: draft?.title ?? event.name,
+    subtitle: draft?.subtitle ?? event.tagline,
+    preparedBy,
+    preparedName: draft?.preparedName ?? person?.printed ?? "",
+    preparedPosition: draft?.preparedPosition ?? person?.position ?? "",
+    sdgs: draft?.sdgs ?? event.sdgs,
+  };
+}
 
 /** The PDF builder's input for a report as written. */
 export function toReportInput(o: {
   cover: Cover;
   eventName: string;
-  preparer: Preparer | undefined;
   year: string;
   details: { label: string; value: string }[];
   sections: readonly DraftSection[];
@@ -105,7 +147,7 @@ export function toReportInput(o: {
   return {
     title: o.cover.title.trim() || o.eventName,
     subtitle: o.cover.subtitle,
-    preparedBy: { name: o.preparer?.printed ?? "", position: o.preparer?.position ?? "", year: o.year },
+    preparedBy: { name: o.cover.preparedName, position: o.cover.preparedPosition, year: o.year },
     details: o.details,
     sdgs: o.cover.sdgs,
     sections: o.sections.map((s) => ({ title: s.title, body: s.blocks, newPage: s.newPage })),
@@ -138,6 +180,10 @@ export function cleanDraft(input: unknown): DraftContent | string {
   const RELOAD = "Something in the report didn't come through. Reload the page and try again.";
   if (!isObject(input)) return RELOAD;
   const { title, subtitle, preparedBy, sdgs, sections } = input;
+  // Missing (from a page loaded before these existed) counts as null.
+  const preparedName = input.preparedName ?? null;
+  const preparedPosition = input.preparedPosition ?? null;
+  const notes = input.notes ?? null;
 
   let cleanTitle: string | null = null;
   if (title !== null) {
@@ -161,10 +207,42 @@ export function cleanDraft(input: unknown): DraftContent | string {
     if (!sdgs.every((n) => Number.isInteger(n) && n >= 1 && n <= 17)) return RELOAD;
     goals = [...new Set(sdgs as number[])].sort((a, b) => a - b);
   }
+  const name = optionalLine(preparedName, REPORT_LIMITS.preparedName);
+  if (name === undefined) return RELOAD;
+  if (name === false) return `Keep the name under “Prepared by” to ${REPORT_LIMITS.preparedName} characters.`;
+  const position = optionalLine(preparedPosition, REPORT_LIMITS.preparedPosition);
+  if (position === undefined) return RELOAD;
+  if (position === false) return `Keep the position under “Prepared by” to ${REPORT_LIMITS.preparedPosition} characters.`;
+  let cleanNotes: string | null = null;
+  if (notes !== null) {
+    if (typeof notes !== "string") return RELOAD;
+    // Notes keep their line breaks.
+    cleanNotes = notes.replace(/\r\n?/g, "\n").replace(INVISIBLE, "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ").trim() || null;
+    if (cleanNotes && length(cleanNotes) > REPORT_LIMITS.notes) {
+      return `Keep the notes to ${REPORT_LIMITS.notes.toLocaleString("en-IN")} characters.`;
+    }
+  }
   const cleanSections = readSections(sections);
   if (typeof cleanSections === "string") return cleanSections === "" ? RELOAD : cleanSections;
 
-  return { title: cleanTitle, subtitle: cleanSubtitle, preparedBy: preparedBy as number | null, sdgs: goals, sections: cleanSections };
+  return {
+    title: cleanTitle,
+    subtitle: cleanSubtitle,
+    preparedBy: preparedBy as number | null,
+    preparedName: name,
+    preparedPosition: position,
+    sdgs: goals,
+    notes: cleanNotes,
+    sections: cleanSections,
+  };
+}
+
+/** A line of text that may be null: the cleaned text, null, `false` if over `max`, undefined if not text. */
+function optionalLine(value: unknown, max: number): string | null | false | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string") return undefined;
+  const text = oneLine(value);
+  return length(text) > max ? false : text;
 }
 
 /** The sections, cleaned; a message if one is too long, or "" if they're malformed. */

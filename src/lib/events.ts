@@ -171,7 +171,7 @@ export async function loadEventLayer(): Promise<EventLayer> {
 /** The layer for this request. */
 export const getEventLayer = cache(loadEventLayer);
 
-/** The President, the Secretary and the System admin edit any event; chairpersons edit their own. */
+/** The President, the Vice President, the Secretary and the System admin edit any event; chairpersons edit their own. */
 export function canEditEvent(user: { id: number; role: Role }, slug: string, layer: EventLayer): boolean {
   return can(user.role, "events") || (layer.chairs.get(slug)?.includes(user.id) ?? false);
 }

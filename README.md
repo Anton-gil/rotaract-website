@@ -40,7 +40,9 @@ open links, preview photos and upload, follow
 - **Limits:** five wrong passwords lock that address for 15 minutes. A System
   admin can unlock it sooner on the Admin page.
 - **Roles:** System admin and President can do everything; only System admins
-  see the Admin page. The Secretary can also add and edit events. The
+  see the Admin page. The Secretary can also add and edit events. The Vice
+  President can add and edit events and approve documents or ask for changes,
+  but not manage people or Drive setup. The
   Treasurer can also upload bills and mark an event as having no bills. The
   faculty coordinator can also approve documents or ask for changes. Everyone
   else can see everything and upload the other documents. The rules are in
@@ -70,7 +72,9 @@ For whoever maintains the portal (System admins only):
 - **How:** files go straight from the browser to Google in chunks, so large
   videos work and a dropped connection resumes. Each file can be up to 5 GB.
 - **Add only:** a second report is a new file, and the newest one counts. The
-  portal never edits, moves, renames or deletes anything in Drive.
+  portal never edits, moves, renames or deletes anything in Drive. A report
+  saved from the Report Studio is numbered: `… - Report.pdf`, then
+  `… - Report v2.pdf`, `v3` and so on; earlier versions stay.
 - **Before the first upload:** the Drive connection must have upload access.
   A connection made before uploads existed is read-only; the President presses
   **Reconnect with upload access** on Setup. Connect `rotaract@licet.ac.in` so
@@ -110,16 +114,29 @@ For whoever maintains the portal (System admins only):
 
 ## Report Studio
 
-**Report** on an event's page writes its report on the club's template and
-shows the PDF as it will be filed.
+**Write report** on an event's Report card writes its report on the club's
+template and shows the PDF as it will be filed.
 
 - **Who can write it:** the event's chairpersons, whoever the report is
-  assigned to, the President, the Secretary and System admins. Everyone else
-  sees the PDF only.
+  assigned to, the President, the Vice President, the Secretary and System
+  admins. Everyone else gets **Read the draft** once one exists.
 - **The cover:** the title, subtitle and SDGs start as the event's own and can
   be changed for the report. "Prepared by" starts as the person the report is
-  assigned to, else whoever starts writing it. The event details (number,
-  date, time, venue, avenue, chairpersons) come from the event, never retyped.
+  assigned to, else whoever starts writing it; the name and position printed
+  under it can be typed for this report. The event details (number, date,
+  time, venue, avenue, chairpersons) come from the event, never retyped. Up to
+  eight SDGs sit in one row; more go in two rows in a taller maroon band.
+- **Write it with AI:** rough notes go in, **Copy prompt** gives a prompt for
+  the writer's own AI (ChatGPT, Gemini, Claude; the portal calls no AI), and
+  the reply is pasted back. The portal shows which sections it would replace,
+  fill or add before changing anything, and the paste can be undone. It never
+  changes the event's details or "Prepared by". Facts the AI didn't have come
+  back as `[TO FILL: …]`, highlighted in flame; the PDF can't be downloaded or
+  saved until every gap is filled. The prompt and the reader are in
+  `src/lib/report/reply.ts`.
+- **Save to Drive:** saves the finished PDF into the event's REPORTS folder
+  after a confirmation, as a new version; it then waits for review like any
+  upload.
 - **Sections:** Introduction, Objectives, Event proceedings, Key highlights and
   Conclusion to start; they can be added, renamed, moved and removed, and each
   can start on a new page. Writing allows bold, italic, bullet and numbered
@@ -143,7 +160,7 @@ shows the PDF as it will be filed.
 | `src/lib/google-signin.ts` | "Continue with Google" (OpenID Connect, sign-in only; keeps no Google token) |
 | `src/lib/drive.ts` | Snapshot parser, Google OAuth for Drive, encrypted token store, Drive scan, and the two Drive writes (new folder, new file) |
 | `src/lib/health.ts`, `src/app/(portal)/admin/*` | The Admin page's health checks and actions |
-| `src/lib/uploads.ts`, `src/app/api/uploads/*`, `src/components/upload-button.tsx` | Uploads: file checks, naming, folders, and the browser side |
+| `src/lib/uploads.ts`, `src/app/api/uploads/*`, `src/lib/upload-client.ts`, `src/components/upload-button.tsx` | Uploads: file checks, naming (and report versions), folders, and the browser side shared by Upload and Save to Drive |
 | `src/lib/portal.ts` | Turns the Drive listing into events, gaps, Drive health and albums, with the event details, plans and reviews from the database laid over it |
 | `src/lib/events.ts`, `src/lib/work.ts` | Events added on the site, chairpersons, who owes each document, reviews and tasks; and each person's "Your work" list |
 | `src/app/(portal)/events/new`, `events/[slug]/edit`, `events/actions.ts`, `events/[slug]/actions.ts` | The event form, Assign, review buttons and tasks |

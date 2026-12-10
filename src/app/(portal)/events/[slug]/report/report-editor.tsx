@@ -7,12 +7,14 @@ import { SDGS } from "@/config/club";
 import { BUTTON_BASE, BUTTON_STYLES, Card, DocMark, SdgMark, TEXT_LINK } from "@/components/ui";
 import { formatNumber, timeAgo } from "@/lib/format";
 import {
+  coverOf,
   DEFAULT_SECTIONS,
   hintFor,
   newSection,
   REPORT_LIMITS,
   sameGoals,
   sectionLength,
+  titleKey,
   toReportInput,
   type Cover,
   type DraftContent,
@@ -20,8 +22,11 @@ import {
   type Preparer,
   type ReportDraft,
 } from "@/lib/report/draft";
+import type { Block } from "@/lib/report/markdown";
+import { countGaps, type ReplyRead } from "@/lib/report/reply";
 import { DANGER_BUTTON, INPUT, LABEL, Select } from "../../../account/form-bits";
 import { saveReportAction } from "./actions";
+import { AiCard } from "./ai-card";
 import { ReportPreview, useMedia } from "./report-preview";
 import { SectionText } from "./section-text";
 
@@ -45,32 +50,42 @@ const SIDE_BY_SIDE = "(min-width: 80rem)";
 
 const sorted = (goals: readonly number[]) => [...goals].sort((a, b) => a - b);
 
-function coverOf(draft: ReportDraft | null, event: EventDefaults, preparer: number): Cover {
-  return {
-    title: draft?.title ?? event.name,
-    subtitle: draft?.subtitle ?? event.tagline,
-    preparedBy: draft?.preparedBy ?? preparer,
-    sdgs: draft?.sdgs ?? event.sdgs,
-  };
-}
-
 /** The sections of a draft, or the five every report starts with. */
 function sectionsOf(draft: ReportDraft | null): DraftSection[] {
   return draft ? draft.sections : DEFAULT_SECTIONS.map((s, i) => newSection(`s${i + 1}`, s.title));
 }
 
-/** What gets saved: the cover's fields stay null while they match the event's. */
-function contentOf(cover: Cover, sections: DraftSection[], event: EventDefaults): DraftContent {
+/**
+ * What gets saved: the cover's fields stay null while they match the event's,
+ * and the printed name and position while they match the person picked.
+ */
+function contentOf(
+  cover: Cover,
+  sections: DraftSection[],
+  notes: string,
+  event: EventDefaults,
+  people: readonly Preparer[],
+): DraftContent {
   const title = cover.title.trim();
   const goals = sorted(cover.sdgs);
+  const person = people.find((p) => p.id === cover.preparedBy);
+  const name = cover.preparedName.trim();
+  const position = cover.preparedPosition.trim();
   return {
     title: title === "" || title === event.name ? null : title,
     subtitle: cover.subtitle.trim() === event.tagline ? null : cover.subtitle.trim(),
     preparedBy: cover.preparedBy,
+    preparedName: person && name === person.printed ? null : name,
+    preparedPosition: person && position === person.position ? null : position,
     sdgs: sameGoals(goals, sorted(event.sdgs)) ? null : goals,
+    notes: notes.trim() || null,
     sections,
   };
 }
+
+/** All the text of a section's blocks, for counting gaps. */
+const blockText = (blocks: readonly Block[]) =>
+  blocks.map((b) => (b.kind === "sub" ? b.text : b.runs.map((r) => r.text).join(""))).join("\n");
 
 /**
  * The report editor: the cover, the event's details, and the sections, saved
@@ -104,8 +119,11 @@ export function ReportEditor({
   /** Set when the viewer can edit the event's details. */
   editEventHref: string | null;
 }) {
-  const [cover, setCover] = useState(() => coverOf(draft, event, defaultPreparer));
+  const [cover, setCover] = useState(() => coverOf(draft, event, people, defaultPreparer));
   const [sections, setSections] = useState(() => sectionsOf(draft));
+  const [notes, setNotes] = useState(draft?.notes ?? "");
+  /** The report as it was before the last AI paste, to bring back during this visit. */
+  const [beforePaste, setBeforePaste] = useState<{ cover: Cover; sections: DraftSection[] } | null>(null);
   /** Goes up when the text is replaced wholesale, so the section editors start again. */
   const [generation, setGeneration] = useState(0);
   const [status, setStatus] = useState<Status>(draft ? { kind: "saved", at: draft.updatedAt } : { kind: "idle" });
@@ -119,7 +137,7 @@ export function ReportEditor({
 
   // ---------------------------------------------------------------- saving
 
-  const live = useRef({ cover, sections });
+  const live = useRef({ cover, sections, notes });
   const version = useRef<number | null>(draft?.version ?? null);
   /** Changes made, and changes saved: equal when there's nothing to save. */
   const edits = useRef(0);
@@ -131,7 +149,7 @@ export function ReportEditor({
   const flush = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    live.current = { cover, sections };
+    live.current = { cover, sections, notes };
   });
 
   const schedule = useCallback((ms: number) => {
@@ -148,7 +166,8 @@ export function ReportEditor({
       const upTo = edits.current;
       setStatus({ kind: "saving" });
       try {
-        const result = await saveReportAction(slug, contentOf(live.current.cover, live.current.sections, event), version.current);
+        const { cover: c, sections: s, notes: n } = live.current;
+        const result = await saveReportAction(slug, contentOf(c, s, n, event, people), version.current);
         if (result.ok) {
           version.current = result.version;
           saved.current = upTo;
@@ -205,8 +224,10 @@ export function ReportEditor({
   function loadTheirs() {
     if (!conflict) return;
     const d = conflict.draft;
-    setCover(coverOf(d, event, defaultPreparer));
+    setCover(coverOf(d, event, people, defaultPreparer));
     setSections(d.sections);
+    setNotes(d.notes ?? "");
+    setBeforePaste(null);
     version.current = d.version;
     saved.current = edits.current;
     blocked.current = false;
@@ -227,6 +248,51 @@ export function ReportEditor({
 
   const setCoverField = <K extends keyof Cover>(key: K, value: Cover[K]) => {
     setCover((c) => ({ ...c, [key]: value }));
+    changed();
+  };
+
+  /** Picking someone under "Prepared by" fills in their name and position as the cover prints them. */
+  const choosePreparer = (personId: number | null) => {
+    const person = people.find((p) => p.id === personId);
+    setCover((c) => ({
+      ...c,
+      preparedBy: personId,
+      preparedName: person?.printed ?? c.preparedName,
+      preparedPosition: person?.position ?? c.preparedPosition,
+    }));
+    changed();
+  };
+
+  /**
+   * Fills the report from an AI reply: each section in it replaces the one
+   * of the same name (or is added), and its title, subtitle and goals replace
+   * the cover's. The event's details and "Prepared by" are never touched.
+   */
+  const applyReply = (reply: ReplyRead) => {
+    setBeforePaste({ cover, sections });
+    const next = [...sections];
+    for (const s of reply.sections) {
+      const at = next.findIndex((x) => titleKey(x.title) === titleKey(s.title));
+      if (at >= 0) next[at] = { ...next[at], blocks: s.blocks };
+      else if (next.length < REPORT_LIMITS.sections) next.push({ ...newSection(crypto.randomUUID(), s.title), blocks: s.blocks });
+    }
+    setSections(next);
+    setCover((c) => ({
+      ...c,
+      title: reply.title ?? c.title,
+      subtitle: reply.subtitle ?? c.subtitle,
+      sdgs: reply.sdgs ?? c.sdgs,
+    }));
+    setGeneration((g) => g + 1);
+    changed();
+  };
+
+  const undoPaste = () => {
+    if (!beforePaste) return;
+    setCover(beforePaste.cover);
+    setSections(beforePaste.sections);
+    setBeforePaste(null);
+    setGeneration((g) => g + 1);
     changed();
   };
 
@@ -266,17 +332,48 @@ export function ReportEditor({
 
   // ---------------------------------------------------------------- the PDF
 
-  const preparer = people.find((p) => p.id === cover.preparedBy);
   const input = useMemo(
-    () => toReportInput({ cover, eventName: event.name, preparer, year, details, sections }),
-    [cover, event.name, preparer, year, details, sections],
+    () => toReportInput({ cover, eventName: event.name, year, details, sections }),
+    [cover, event.name, year, details, sections],
   );
   const focusIndex = sections.findIndex((s) => s.id === focus);
+
+  // Gaps the AI left ("[TO FILL: …]"): where they are, and the PDF waits until they're filled.
+  const gaps = sections
+    .map((s) => ({ id: s.id, title: s.title.trim() || "Untitled section", count: countGaps(blockText(s.blocks)) }))
+    .filter((g) => g.count > 0);
+  const coverGaps = countGaps(`${cover.title}\n${cover.subtitle}`);
+  const gapTotal = gaps.reduce((n, g) => n + g.count, 0) + coverGaps;
+  const blockedBy = gapTotal > 0 ? `Fill the ${gapTotal === 1 ? "gap" : `${gapTotal} gaps`} marked [TO FILL] first.` : null;
 
   // ---------------------------------------------------------------- page
 
   const writing = (
     <div className="min-w-0 space-y-4">
+      <AiCard
+        notes={notes}
+        onNotes={(value) => {
+          setNotes(value);
+          changed();
+        }}
+        facts={{
+          eventName: event.name,
+          tagline: event.tagline,
+          details,
+          sections: sections.map((s) => s.title.trim()).filter(Boolean),
+          picked: cover.sdgs,
+        }}
+        current={sections.map((s) => ({ title: s.title, written: s.blocks.length > 0 }))}
+        onApply={applyReply}
+      />
+      {beforePaste && (
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-sm text-fg-muted">
+          The AI&rsquo;s reply is in. Not what you wanted?
+          <button type="button" onClick={undoPaste} className={TEXT_LINK}>
+            Undo the paste
+          </button>
+        </p>
+      )}
       <Card className="p-5 sm:p-6">
         <CardTitle>Cover</CardTitle>
         <div className="mt-5 space-y-4">
@@ -314,7 +411,7 @@ export function ReportEditor({
             <Select
               id={`${id}-prepared`}
               value={cover.preparedBy === null ? "" : String(cover.preparedBy)}
-              onChange={(e) => setCoverField("preparedBy", e.target.value ? Number(e.target.value) : null)}
+              onChange={(e) => choosePreparer(e.target.value ? Number(e.target.value) : null)}
             >
               {cover.preparedBy === null && <option value="">Choose someone</option>}
               {people.map((p) => (
@@ -323,11 +420,39 @@ export function ReportEditor({
                 </option>
               ))}
             </Select>
-            {preparer && (
-              <p className="mt-1.5 px-4 text-xs text-fg-faint">
-                Printed as {preparer.printed}, {preparer.position}, {year}
-              </p>
-            )}
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="min-w-0">
+                <label htmlFor={`${id}-prepared-name`} className={LABEL}>
+                  Name as printed
+                </label>
+                <input
+                  id={`${id}-prepared-name`}
+                  value={cover.preparedName}
+                  maxLength={REPORT_LIMITS.preparedName}
+                  autoComplete="off"
+                  placeholder="Rtr. Your Name"
+                  onChange={(e) => setCoverField("preparedName", e.target.value)}
+                  className={INPUT}
+                />
+              </div>
+              <div className="min-w-0">
+                <label htmlFor={`${id}-prepared-position`} className={LABEL}>
+                  Position as printed
+                </label>
+                <input
+                  id={`${id}-prepared-position`}
+                  value={cover.preparedPosition}
+                  maxLength={REPORT_LIMITS.preparedPosition}
+                  autoComplete="off"
+                  placeholder="Editorial Board Head"
+                  onChange={(e) => setCoverField("preparedPosition", e.target.value)}
+                  className={INPUT}
+                />
+              </div>
+            </div>
+            <p className="mt-1.5 px-4 text-xs text-fg-faint">
+              For this report only; under them the cover prints {year}. Picking someone else fills these in again.
+            </p>
           </div>
           <fieldset>
             <legend className={LABEL}>Sustainable Development Goals</legend>
@@ -388,12 +513,35 @@ export function ReportEditor({
         )}
       </Card>
 
+      {gapTotal > 0 && (
+        <div aria-live="polite" className="flex items-start gap-2 px-1 text-sm">
+          <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-flame-600" />
+          <p className="min-w-0 text-fg-muted">
+            <span className="font-medium text-flame-400">
+              {gapTotal === 1 ? "1 gap" : `${gapTotal} gaps`} marked [TO FILL]
+            </span>{" "}
+            to fill before the PDF can be saved:{" "}
+            {coverGaps > 0 && <span>the cover{gaps.length > 0 ? ", " : ""}</span>}
+            {gaps.map((g, i) => (
+              <span key={g.id}>
+                <a href={`#section-${g.id}`} className={TEXT_LINK}>
+                  {g.title}
+                </a>
+                {g.count > 1 ? ` (${g.count})` : ""}
+                {i < gaps.length - 1 ? ", " : ""}
+              </span>
+            ))}
+            .
+          </p>
+        </div>
+      )}
+
       {sections.map((s, i) => {
         const length = sectionLength(s.blocks);
         const over = length > REPORT_LIMITS.sectionText;
         const name = s.title.trim() || "this section";
         return (
-          <Card key={s.id} className="p-4 sm:p-5">
+          <Card key={s.id} id={`section-${s.id}`} className="scroll-mt-24 p-4 sm:p-5">
             <div className="flex items-center gap-1.5">
               <label htmlFor={`${id}-title-${s.id}`} className="sr-only">
                 Section title
@@ -542,14 +690,29 @@ export function ReportEditor({
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(22rem,30rem)] items-start gap-6">
           {writing}
           <div className="sticky top-6">
-            <ReportPreview input={input} fileName={fileName} focus={focusIndex < 0 ? null : focusIndex} tall />
+            <ReportPreview
+              input={input}
+              fileName={fileName}
+              focus={focusIndex < 0 ? null : focusIndex}
+              blocked={blockedBy}
+              driveSlug={slug}
+              tall
+            />
           </div>
         </div>
       ) : (
         <>
           {/* Hidden rather than removed, so the editors keep their place and undo history. */}
           <div className={view === "write" ? "" : "hidden"}>{writing}</div>
-          {view === "preview" && <ReportPreview input={input} fileName={fileName} focus={focusIndex < 0 ? null : focusIndex} />}
+          {view === "preview" && (
+            <ReportPreview
+              input={input}
+              fileName={fileName}
+              focus={focusIndex < 0 ? null : focusIndex}
+              blocked={blockedBy}
+              driveSlug={slug}
+            />
+          )}
         </>
       )}
     </div>

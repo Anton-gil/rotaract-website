@@ -123,7 +123,7 @@ export async function createEventAction(_prev: EventFormState, formData: FormDat
   try {
     actorId = (await requirePermission("events")).id;
   } catch (e) {
-    if (e instanceof NotAllowedError) return { error: "Only the President and the Secretary can add events.", values };
+    if (e instanceof NotAllowedError) return { error: "Only the President, the Vice President and the Secretary can add events.", values };
     throw e;
   }
   const details = await readDetails(formData);
@@ -150,7 +150,7 @@ export async function updateEventAction(slug: string, _prev: EventFormState, for
   const event = portal.events.find((e) => e.slug === slug);
   if (!event) return { error: "That event isn't in the portal any more. Reload the page.", values };
   if (!canEditEvent(user, slug, portal.layer)) {
-    return { error: "Only the President, the Secretary and this event's chairpersons can edit it.", values };
+    return { error: "Only the President, the Vice President, the Secretary and this event's chairpersons can edit it.", values };
   }
   const details = await readDetails(formData);
   if (typeof details === "string") return { error: details, values };
@@ -168,7 +168,7 @@ export async function removeEventAction(slug: string): Promise<EventFormState> {
   try {
     actorId = (await requirePermission("events")).id;
   } catch (e) {
-    if (e instanceof NotAllowedError) return { error: "Only the President and the Secretary can remove events." };
+    if (e instanceof NotAllowedError) return { error: "Only the President, the Vice President and the Secretary can remove events." };
     throw e;
   }
   const event = (await getPortal()).events.find((e) => e.slug === slug);

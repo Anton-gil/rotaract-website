@@ -226,6 +226,10 @@ const SCHEMA = [
     updated_by integer REFERENCES users(id) ON DELETE SET NULL,
     updated_at text NOT NULL
   )`,
+  // "Prepared by" as printed (null while it's the person as the portal has them), and rough notes for the AI prompt.
+  `ALTER TABLE report_drafts ADD COLUMN IF NOT EXISTS prepared_name text`,
+  `ALTER TABLE report_drafts ADD COLUMN IF NOT EXISTS prepared_position text`,
+  `ALTER TABLE report_drafts ADD COLUMN IF NOT EXISTS notes text`,
 ];
 
 /** Any fixed number: it only has to be the same everywhere the schema is set up. */

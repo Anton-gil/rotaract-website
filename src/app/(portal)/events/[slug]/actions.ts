@@ -13,7 +13,7 @@ import type { FormState } from "../../account/form-bits";
 import { NOTE_MAX, TASK_MAX } from "../event-fields";
 
 const RELOAD = "Something went wrong. Reload the page and try again.";
-const EDITORS_ONLY = "Only the President, the Secretary and this event's chairpersons can change this.";
+const EDITORS_ONLY = "Only the President, the Vice President, the Secretary and this event's chairpersons can change this.";
 
 const labelOf = (type: DocType) => DOC_TYPES.find((d) => d.key === type)!.label.toLowerCase();
 const isDocType = (v: unknown): v is DocType => DOC_TYPES.some((d) => d.key === v);
@@ -69,7 +69,7 @@ export async function reviewDocAction(slug: string, type: DocType, _prev: FormSt
   try {
     user = await requirePermission("review");
   } catch (e) {
-    if (e instanceof NotAllowedError) return { error: "Only the President and the faculty coordinator review documents." };
+    if (e instanceof NotAllowedError) return { error: "Only the President, the Vice President and the faculty coordinator review documents." };
     throw e;
   }
   const loaded = await load(slug);

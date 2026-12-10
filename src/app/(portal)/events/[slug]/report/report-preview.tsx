@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Re
 import type { FontKey, ReportInput, ReportLayout } from "@/lib/report/pdf";
 import { BUTTON_BASE, BUTTON_STYLES, Card, Skeleton } from "@/components/ui";
 import { formatBytes } from "@/lib/format";
+import { SaveToDrive } from "./save-to-drive";
 
 type Built = { url: string; size: number; pages: (number | null)[]; input: ReportInput };
 
@@ -19,6 +20,8 @@ export function ReportPreview({
   focus = null,
   delay = 700,
   tall = false,
+  blocked = null,
+  driveSlug = null,
 }: {
   input: ReportInput;
   fileName: string;
@@ -28,6 +31,10 @@ export function ReportPreview({
   delay?: number;
   /** Fill the screen's height (the editor's side column). */
   tall?: boolean;
+  /** Why the PDF can't be downloaded or saved yet (gaps to fill); the preview still shows. */
+  blocked?: string | null;
+  /** Offer "Save to Drive" for this event (whoever is writing the report). */
+  driveSlug?: string | null;
 }) {
   const wide = useMedia(WIDE);
   const [built, setBuilt] = useState<Built | null>(null);
@@ -89,6 +96,12 @@ export function ReportPreview({
   const stale = built !== null && built.input !== input;
   const page = built && focus !== null ? (built.pages[focus] ?? null) : null;
 
+  /** The PDF of the report as it stands now, for Save to Drive. */
+  const makeBlob = useCallback(async (): Promise<Blob | null> => {
+    const { bytes } = await buildPdf(latest.current);
+    return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/pdf" });
+  }, []);
+
   const fileCard = (
     <Card className="p-5 sm:p-6">
       <p className="break-words text-sm font-medium text-fg">{fileName}</p>
@@ -120,12 +133,12 @@ export function ReportPreview({
             {failed ? "Try again" : built ? "Make it again" : "Make the PDF"}
           </button>
         )}
-        {built && !failed && (
+        {built && !failed && !blocked && (
           <>
             <a
               href={built.url}
               download={fileName}
-              className={`${BUTTON_BASE} ${wide || !stale ? BUTTON_STYLES.primary : BUTTON_STYLES.secondary}`}
+              className={`${BUTTON_BASE} ${driveSlug ? BUTTON_STYLES.secondary : wide || !stale ? BUTTON_STYLES.primary : BUTTON_STYLES.secondary}`}
             >
               Download PDF
             </a>
@@ -135,6 +148,13 @@ export function ReportPreview({
           </>
         )}
       </div>
+      {blocked && !driveSlug && <p className="mt-3 text-xs text-fg-faint">{blocked}</p>}
+      {driveSlug && (
+        <div className="mt-4 border-t border-edge pt-4">
+          {/* A fresh PDF from what's written now, not the preview's last build. */}
+          <SaveToDrive slug={driveSlug} blocked={blocked} makePdf={makeBlob} />
+        </div>
+      )}
     </Card>
   );
 

@@ -27,6 +27,7 @@ import {
 } from "@/lib/format";
 import { displayName, listPeople } from "@/lib/people";
 import { getPortal, type PortalEvent } from "@/lib/portal";
+import { canEditReport, reportDraftSavedAt } from "@/lib/reports";
 import { can } from "@/lib/roles";
 import { acceptFor, permissionFor, uploadGate } from "@/lib/uploads";
 import { dueText, dutyFor, type Duty } from "@/lib/work";
@@ -89,11 +90,12 @@ async function EventDetail({ params }: { params: PageProps<"/events/[slug]">["pa
   const event = portal.events.find((e) => e.slug === slug);
   if (!event) notFound();
   const user = await requireUser();
-  const [people, tasks, gate, bills] = await Promise.all([
+  const [people, tasks, gate, bills, draftSavedAt] = await Promise.all([
     listPeople(),
     listTasks({ slug }),
     uploadGate(),
     billsFooter(event, can(user.role, "bills")),
+    reportDraftSavedAt(slug),
   ]);
   const names = new Map(people.map((p) => [p.id, displayName(p)]));
   const ctx: Ctx = {
@@ -138,16 +140,11 @@ async function EventDetail({ params }: { params: PageProps<"/events/[slug]">["pa
         title={event.name}
         description={[event.tagline, whenAndWhere(event)].filter(Boolean).join(" · ")}
         actions={
-          <>
-            <LinkButton href={`/events/${slug}/report`} variant="secondary">
-              Report
+          ctx.editor ? (
+            <LinkButton href={`/events/${slug}/edit`} variant="secondary">
+              Edit event
             </LinkButton>
-            {ctx.editor && (
-              <LinkButton href={`/events/${slug}/edit`} variant="secondary">
-                Edit event
-              </LinkButton>
-            )}
-          </>
+          ) : undefined
         }
       />
 
@@ -167,6 +164,7 @@ async function EventDetail({ params }: { params: PageProps<"/events/[slug]">["pa
                 type={d.key}
                 folder={d.folder}
                 upload={uploadControl(d.key, d.label)}
+                studio={d.key === "report" ? reportStudioLink(slug, canEditReport(user, slug, portal.layer), draftSavedAt) : null}
                 footer={d.key === "bills" ? bills : null}
               />
             ))}
@@ -461,11 +459,26 @@ async function billsFooter(event: PortalEvent, canChange: boolean): Promise<Reac
   return note ? <p className="text-xs text-fg-faint">{note}</p> : null;
 }
 
+/**
+ * The way into the Report Studio, on the Report card: "Write report" (or
+ * "Continue the report") for whoever can write it; "Read the draft" for
+ * everyone else, once someone has started one.
+ */
+function reportStudioLink(slug: string, canWrite: boolean, draftSavedAt: string | null): ReactNode {
+  if (!canWrite && !draftSavedAt) return null;
+  return (
+    <LinkButton href={`/events/${slug}/report`} variant={canWrite ? "primary" : "secondary"}>
+      {canWrite ? (draftSavedAt ? "Continue the report" : "Write report") : "Read the draft"}
+    </LinkButton>
+  );
+}
+
 function DocCard({
   ctx,
   type,
   folder,
   upload,
+  studio,
   footer,
 }: {
   ctx: Ctx;
@@ -473,6 +486,8 @@ function DocCard({
   folder: string;
   /** The Upload button (or a line saying who uploads this type). */
   upload?: ReactNode;
+  /** The Report card's way into the Report Studio. */
+  studio?: ReactNode;
   /** Extra controls under the card's contents. */
   footer?: ReactNode;
 }) {
@@ -519,7 +534,12 @@ function DocCard({
           </div>
         )}
       </div>
-      {upload && <div className="mt-4">{upload}</div>}
+      {(studio || upload) && (
+        <div className="mt-4 flex flex-wrap items-start gap-2">
+          {studio}
+          {upload}
+        </div>
+      )}
       {reviewable && (
         <div className="mt-4">
           <ReviewControls action={reviewDocAction.bind(null, event.slug, type)} canApprove={state === "waiting" || changes} />
@@ -584,7 +604,7 @@ function DocLines({
   } else if (state === "waiting") {
     const at = ctx.layer.uploads.get(docKey(event.slug, type));
     lines.push({
-      text: `Uploaded${at ? ` ${shortDate(at, day)}` : ""}, waiting for the President or the faculty coordinator.`,
+      text: `Uploaded${at ? ` ${shortDate(at, day)}` : ""}, waiting for the President, the Vice President or the faculty coordinator.`,
       tone: "gold",
     });
   } else if (state === "filed" && review?.decision === "approved") {
