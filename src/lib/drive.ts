@@ -733,6 +733,25 @@ export async function scanDrive(): Promise<{ count: number; rootName: string }> 
   return { count: items.length, rootName: root.name };
 }
 
+const DAILY_SYNC_KEY = "drive_daily_sync";
+const DAILY_SYNC_GAP = 6 * 60 * 60 * 1000;
+
+/**
+ * True when the daily sync may run now, and notes the try. Only one caller
+ * every six hours gets true, failed tries included: Vercel can call twice for
+ * the same day, and the address is open to anyone.
+ */
+export async function claimDailySync(): Promise<boolean> {
+  const rows = await (await getDb()).query<{ key: string }>(
+    `INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, $2)
+     ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+       WHERE settings.value < $3
+     RETURNING key`,
+    [DAILY_SYNC_KEY, now(), new Date(Date.now() - DAILY_SYNC_GAP).toISOString()],
+  );
+  return rows.length > 0;
+}
+
 /**
  * Adds items (a file just uploaded, a folder just made) to the live list, so
  * pages show them at once without a full sync. Items already there are left

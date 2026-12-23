@@ -161,6 +161,10 @@ event's folder in Drive.
   page, so nobody has to ask.
 - **Health:** the Admin page shows if anything stops working, who is locked
   out, and what people did.
+- **Daily sync:** Vercel syncs the Drive list once a day, around 6 in the
+  morning (`crons` in `vercel.json`; the time there is UTC, and on the free
+  plan it can start up to an hour off). Nothing to set up. A run that fails is
+  under Admin → **Activity**, and isn't tried again until the next day.
 - **Quiet periods:** Neon's free database sleeps when nobody uses it. The
   first visit after that takes a second longer.
 - **Lost phone or leaked password:** Admin → **Sign out everyone**.
@@ -175,4 +179,5 @@ event's folder in Drive.
 | "Access blocked: … has not completed the Google verification process" (`access_denied`) | Step 6: Internal or Publish app. In Testing, only listed test users get through. |
 | "Access blocked" saying the college's admin hasn't approved the app | LICET's Google admin restricts outside apps. New members can't get past their first sign-in until the college's IT trusts the app's client ID (Google Admin console → **Security → API controls → App access control**). People who already chose a password can still sign in with it. |
 | Admin → **Google Drive** says expired or revoked | The President presses **Connect Google Drive** on Setup again. |
+| Admin → **Drive list** has a flame ring after more than 2 days | The daily sync stopped. The reason is under **Activity** on the same page; press **Sync again** on Setup to check the fix. In Vercel, **Settings → Cron Jobs** should list `/api/drive/daily-sync`. |
 | You changed `TOKEN_SECRET` | Expected: connect the Drive again. Nothing else is lost. |

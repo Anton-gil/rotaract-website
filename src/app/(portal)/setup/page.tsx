@@ -174,7 +174,8 @@ async function Setup({ searchParams }: { searchParams: PageProps<"/setup">["sear
             {status.source === "live"
               ? `Last synced ${timeAgo(status.asOf, now)}: ${formatNumber(status.itemCount)} items in “${status.rootName}”.`
               : `Until then the portal shows the saved snapshot (${formatNumber(status.itemCount)} items).`}{" "}
-            A sync reads folder and file names only and takes a few seconds.
+            A sync reads folder and file names only and takes a few seconds. Online, the portal also syncs by itself every
+            day, around 6 in the morning.
           </p>
           {status.connected && status.folderId ? (
             <form action={syncAction}>

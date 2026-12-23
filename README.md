@@ -57,7 +57,7 @@ For whoever maintains the portal (System admins only):
 
 - **Health:** the database, the site address, the Google keys,
   `ADMIN_EMAILS`, the Drive connection (checked live) and the last Drive
-  sync. A gold tick means working; a flame ring says what to fix. It also
+  sync (online it runs by itself every morning). A gold tick means working; a flame ring says what to fix. It also
   lists the exact redirect URIs Google Cloud needs.
 - **Locked out:** who is waiting after too many wrong passwords, with Unlock.
 - **Sign out everyone:** ends every session except yours.

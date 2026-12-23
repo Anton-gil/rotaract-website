@@ -9,7 +9,8 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Same name as SESSION_COOKIE in src/lib/auth.ts. Not imported, so the proxy doesn't pull in the database.
 const SESSION_COOKIE = "rac_session";
-const PUBLIC = new Set(["/login", "/api/auth/google", "/api/auth/google/callback"]);
+// The daily sync is opened by Vercel's schedule, which has no session (src/app/api/drive/daily-sync).
+const PUBLIC = new Set(["/login", "/api/auth/google", "/api/auth/google/callback", "/api/drive/daily-sync"]);
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

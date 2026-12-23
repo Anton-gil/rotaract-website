@@ -84,6 +84,8 @@ export function describeActivity(a: Activity, nameOf: (email: string) => string)
       return `${who} changed the club folder`;
     case "setup.sync":
       return d ? `${who} synced the Drive (${d})` : `${who} synced the Drive`;
+    case "setup.sync-failed":
+      return `The daily Drive sync failed: ${d}`;
     default:
       return d ? `${who}: ${a.action} (${d})` : `${who}: ${a.action}`;
   }

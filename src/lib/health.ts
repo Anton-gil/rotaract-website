@@ -81,9 +81,17 @@ async function drive(now: number): Promise<Check[]> {
     return [{ label: "Google Drive", ok: false, value: "Can't read the connection", detail: reason(e) }];
   }
 
+  const items = `${formatNumber(status.itemCount)} items in “${status.rootName}”`;
+  // Online the list syncs by itself every day (vercel.json), so an old one means that stopped working.
+  const stopped = Boolean(process.env.VERCEL) && now - Date.parse(status.asOf ?? "") > 2 * 24 * 60 * 60 * 1000;
   const list: Check =
     status.source === "live"
-      ? { label: "Drive list", ok: true, value: `Synced ${timeAgo(status.asOf, now)}`, detail: `${formatNumber(status.itemCount)} items in “${status.rootName}”` }
+      ? {
+          label: "Drive list",
+          ok: !stopped,
+          value: `Synced ${timeAgo(status.asOf, now)}`,
+          detail: stopped ? `${items}. The daily sync isn't working: look for the reason under Activity, or press Sync again on Setup.` : items,
+        }
       : {
           label: "Drive list",
           ok: false,
