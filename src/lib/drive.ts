@@ -169,14 +169,16 @@ export async function loadDriveData(): Promise<DriveData> {
 
 async function loadWithIds() {
   // A small question first: has anything changed since this server last read the list?
-  const [v] = await (await getDb()).query<{ version: number | null; added: number; last: string | null }>(
+  // The sync time counts too: after a disconnect the version starts at 1 again.
+  const [v] = await (await getDb()).query<{ version: number | null; synced: string | null; added: number; last: string | null }>(
     `SELECT (SELECT version FROM drive_scan WHERE id = 1) AS version,
+            (SELECT synced_at FROM drive_scan WHERE id = 1) AS synced,
             (SELECT count(*)::int FROM drive_added) AS added,
             (SELECT max(added_at)::text FROM drive_added) AS last`,
   );
   const version = v?.version ?? null;
   const snap = version === null ? await statOrNull(SNAPSHOT_FILE) : null;
-  const key = version !== null ? `scan:${version}:${v.added}:${v.last}` : snap ? `snap:${snap.mtimeMs}` : "empty";
+  const key = version !== null ? `scan:${version}:${v.synced}:${v.added}:${v.last}` : snap ? `snap:${snap.mtimeMs}` : "empty";
   if (memo?.key === key) return memo;
 
   // A damaged scan counts as no scan: the portal falls back to the snapshot until the next sync.
